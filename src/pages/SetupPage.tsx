@@ -620,35 +620,60 @@ export default function SetupPage() {
                   >
                     8-Coach MEMU
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const eta = testTrainEta || getIstPlusMinutes(5);
-                      setTestTrainEta(eta);
-                      const coaches = testTrainCoaches
-                        .split(',')
-                        .map((s) => s.trim().toUpperCase())
-                        .filter(Boolean);
-                      void saveConfig(
-                        {
-                          ...config,
-                          devTestTrain: {
-                            trainNo: testTrainNo || '12390',
-                            trainName: testTrainName || 'TEST EXPRESS',
-                            platform: testTrainPf || '1',
-                            direction: testTrainDir,
-                            expectedArrival: eta,
-                            delayMinutes: Number(testTrainDelay) || 0,
-                            coaches: coaches.length > 0 ? coaches : undefined,
-                          },
-                        },
-                        `Injected ${testTrainNo} at ${eta}`
-                      );
-                    }}
-                    className="px-3 py-1 rounded bg-[#FACC15] hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
-                  >
-                    Enter Train Now
-                  </button>
+                  {(['UPCOMING', 'ARRIVED', 'DEPARTED'] as const).map((statusMode) => {
+                    const meta =
+                      statusMode === 'ARRIVED'
+                        ? {
+                            label: 'Train Arrived',
+                            cls: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
+                            msg: `${testTrainNo} Arrived at PF ${testTrainPf || '1'}`,
+                          }
+                        : statusMode === 'DEPARTED'
+                          ? {
+                              label: 'Train Departed',
+                              cls: 'bg-amber-600 hover:bg-amber-500 text-white',
+                              msg: `${testTrainNo} Departed`,
+                            }
+                          : {
+                              label: 'Enter Train Now',
+                              cls: 'bg-[#FACC15] hover:bg-amber-300 text-slate-950',
+                              msg: `Approaching ${testTrainNo}`,
+                            };
+                    return (
+                      <button
+                        key={statusMode}
+                        type="button"
+                        onClick={() => {
+                          const defaultOffset = statusMode === 'UPCOMING' ? 5 : 0;
+                          const eta = testTrainEta || getIstPlusMinutes(defaultOffset);
+                          setTestTrainEta(eta);
+                          const coaches = testTrainCoaches
+                            .split(',')
+                            .map((s) => s.trim().toUpperCase())
+                            .filter(Boolean);
+                          void saveConfig(
+                            {
+                              ...config,
+                              devTestTrain: {
+                                trainNo: testTrainNo || '12390',
+                                trainName: testTrainName || 'TEST EXPRESS',
+                                platform: testTrainPf || '1',
+                                direction: testTrainDir,
+                                expectedArrival: eta,
+                                delayMinutes: Number(testTrainDelay) || 0,
+                                coaches: coaches.length > 0 ? coaches : undefined,
+                                statusOverride: statusMode,
+                              },
+                            },
+                            meta.msg
+                          );
+                        }}
+                        className={`px-2.5 py-1 rounded font-bold text-xs cursor-pointer ${meta.cls}`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
                   {config.devTestTrain && (
                     <button
                       type="button"

@@ -20,11 +20,48 @@ function formatDelayDuration(delayMin: number, lang: Lang): string {
   return `${delayMin} min`;
 }
 
-function formatDelayLabel(delayMin: number, cancelled: boolean, lang: Lang): string {
-  if (cancelled) return lang === 'HI' ? 'रद्द' : 'Cancelled';
-  if (delayMin <= 0) return lang === 'HI' ? 'समय पर' : 'On time';
+function formatDelayedText(delayMin: number, lang: Lang): string {
   const dur = formatDelayDuration(delayMin, lang);
   return lang === 'HI' ? `${dur} देरी` : `Delayed ${dur}`;
+}
+
+function formatStatusLabel(
+  tr: { delayMinutes: number; cancelled: boolean; liveStatus?: 'UPCOMING' | 'ARRIVED' | 'DEPARTED' },
+  lang: Lang
+): { text: string; toneClass: string; showExtraDelay: boolean } {
+  if (tr.cancelled) {
+    return {
+      text: lang === 'HI' ? 'रद्द' : 'Cancelled',
+      toneClass: 'text-red-400 font-semibold',
+      showExtraDelay: false,
+    };
+  }
+  if (tr.liveStatus === 'ARRIVED') {
+    return {
+      text: lang === 'HI' ? 'आगमन' : 'Arrived',
+      toneClass: 'text-emerald-300 font-semibold',
+      showExtraDelay: tr.delayMinutes > 0,
+    };
+  }
+  if (tr.liveStatus === 'DEPARTED') {
+    return {
+      text: lang === 'HI' ? 'प्रस्थान' : 'Departed',
+      toneClass: 'text-amber-300 font-semibold',
+      showExtraDelay: tr.delayMinutes > 0,
+    };
+  }
+  if (tr.delayMinutes <= 0) {
+    return {
+      text: lang === 'HI' ? 'समय पर' : 'On time',
+      toneClass: 'text-emerald-300/95 font-medium',
+      showExtraDelay: false,
+    };
+  }
+  return {
+    text: formatDelayedText(tr.delayMinutes, lang),
+    toneClass: 'text-red-400 font-semibold',
+    showExtraDelay: false,
+  };
 }
 
 export default function DisplayPage() {
@@ -243,7 +280,7 @@ export default function DisplayPage() {
                 </tr>
               ) : (
                 visibleTrains.map((tr) => {
-                  const isAlert = tr.cancelled || tr.delayMinutes > 0;
+                  const statusBadge = formatStatusLabel(tr, lang);
                   return (
                     <tr
                       key={tr.trainNo}
@@ -308,9 +345,14 @@ export default function DisplayPage() {
                           activeTrain
                             ? 'py-[clamp(0.25rem,0.75vh,0.5rem)] text-[clamp(0.85rem,1.7vh,1.15rem)]'
                             : 'py-[clamp(0.75rem,2vh,1.35rem)] px-6 text-[clamp(1.05rem,2.4vh,1.65rem)]'
-                        } ${isAlert ? 'text-red-400 font-semibold' : 'text-emerald-300/95 font-medium'}`}
+                        } ${statusBadge.toneClass}`}
                       >
-                        {formatDelayLabel(tr.delayMinutes, tr.cancelled, lang)}
+                        {statusBadge.text}
+                        {statusBadge.showExtraDelay && (
+                          <span className="text-red-400 font-semibold">
+                            {' '}· {formatDelayedText(tr.delayMinutes, lang)}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -342,9 +384,14 @@ export default function DisplayPage() {
               {lang === 'HI'
                 ? `${activeTrain.trainNameHindi || activeTrain.trainName} · अपेक्षित ${activeTrain.expectedArrival}`
                 : `${activeTrain.trainName} · Expected ${activeTrain.expectedArrival}`}
+              {activeTrain.liveStatus === 'ARRIVED' && (
+                <span className="text-emerald-300 font-semibold">
+                  {' '}· {lang === 'HI' ? 'आगमन' : 'Arrived'}
+                </span>
+              )}
               {activeTrain.delayMinutes > 0 && (
                 <span className="text-red-400 font-semibold">
-                  {' '}· {formatDelayLabel(activeTrain.delayMinutes, activeTrain.cancelled, lang)}
+                  {' '}· {formatDelayedText(activeTrain.delayMinutes, lang)}
                 </span>
               )}
             </p>
