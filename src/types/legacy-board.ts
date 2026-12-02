@@ -1,11 +1,11 @@
-export type Direction = 'UP' | 'DOWN' | 'UNKNOWN';
+export type Direction = "UP" | "DOWN" | "UNKNOWN";
 
 export type PlatformPresetKey =
-  | 'SHORT_360'
-  | 'MEDIUM_450'
-  | 'STANDARD_550'
-  | 'LONG_600'
-  | 'CUSTOM';
+  | "SHORT_360"
+  | "MEDIUM_450"
+  | "STANDARD_550"
+  | "LONG_600"
+  | "CUSTOM";
 
 export interface ZoneDefinition {
   id: string;
@@ -43,11 +43,11 @@ export interface DevTestTrainOverride {
   trainNo: string;
   trainName: string;
   platform: string;
-  direction: 'UP' | 'DOWN';
+  direction: "UP" | "DOWN";
   expectedArrival: string;
   delayMinutes: number;
   coaches?: string[];
-  statusOverride?: 'UPCOMING' | 'ARRIVED' | 'DEPARTED';
+  statusOverride?: "UPCOMING" | "ARRIVED" | "DEPARTED";
 }
 
 export interface StationConfig {
@@ -62,10 +62,10 @@ export interface StationConfig {
   downNeighborCodes: string[];
   platforms: PlatformConfig[];
   stoppingTrains: StoppingTrainRecord[];
-  trainDirections: Record<string, 'UP' | 'DOWN'>;
+  trainDirections: Record<string, "UP" | "DOWN">;
   customRakes: Record<string, string[]>;
-  demoMode: 'LIVE' | 'SIMULATED';
-  windowMode: 'STRICT_60_15_10' | 'PREVIEW_ALL';
+  demoMode: "LIVE" | "SIMULATED";
+  windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";
   rotationSeconds: number;
   languageIntervalSeconds: number;
   announcementText: string;
@@ -76,7 +76,15 @@ export interface StationConfig {
 export interface MappedCoach {
   label: string;
   coachClass: string;
-  category: 'ENGINE' | 'GEN' | 'SLEEPER' | 'AC_3' | 'AC_2' | 'AC_1' | 'SLR' | 'OTHER';
+  category:
+    | "ENGINE"
+    | "GEN"
+    | "SLEEPER"
+    | "AC_3"
+    | "AC_2"
+    | "AC_1"
+    | "SLR"
+    | "OTHER";
   lengthM: number;
   startM: number;
   endM: number;
@@ -93,7 +101,13 @@ export interface ZoneGuidance {
   coaches: MappedCoach[];
 }
 
-export type ScheduleStage = 'PRIORITY' | 'APPROACHING' | 'UPCOMING' | 'MONITORED' | 'CANCELLED' | 'DEPARTED';
+export type ScheduleStage =
+  | "PRIORITY"
+  | "APPROACHING"
+  | "UPCOMING"
+  | "MONITORED"
+  | "CANCELLED"
+  | "DEPARTED";
 
 export interface TrainBoardItem {
   trainNo: string;
@@ -110,12 +124,12 @@ export interface TrainBoardItem {
   etaMinutes: number | null;
   platform: string;
   cancelled: boolean;
-  liveStatus?: 'UPCOMING' | 'ARRIVED' | 'DEPARTED';
+  liveStatus?: "UPCOMING" | "ARRIVED" | "DEPARTED";
   stage: ScheduleStage;
   direction: Direction;
-  directionSource: 'VERIFIED_CONFIG' | 'ROUTE_INFERRED' | 'UNKNOWN';
+  directionSource: "VERIFIED_CONFIG" | "ROUTE_INFERRED" | "UNKNOWN";
   engineSideLabel: string;
-  coachSource: 'LIVE_API' | 'HISTORY_API' | 'CONFIGURED_RAKE' | 'UNAVAILABLE';
+  coachSource: "LIVE_API" | "HISTORY_API" | "CONFIGURED_RAKE" | "UNAVAILABLE";
   statusNote?: string;
   lastUpdate?: string;
   zones: ZoneGuidance[];
@@ -129,7 +143,7 @@ export interface TrainBoardItem {
 export interface ApiHealthState {
   hasApiKey: boolean;
   maskedKey: string;
-  status: 'CONNECTED' | 'ERROR' | 'SIMULATED' | 'UNCONFIGURED';
+  status: "CONNECTED" | "ERROR" | "SIMULATED" | "UNCONFIGURED";
   lastError: string | null;
   lastCheckedAt: string | null;
   lastSuccessAt: string | null;
@@ -150,8 +164,8 @@ export interface DisplayBoardState {
     upTowardsLabel: string;
     downTowardsLabel: string;
   };
-  mode: 'LIVE' | 'SIMULATED';
-  windowMode: 'STRICT_60_15_10' | 'PREVIEW_ALL';
+  mode: "LIVE" | "SIMULATED";
+  windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";
   rotationSeconds: number;
   languageIntervalSeconds: number;
   announcementText: string;
