@@ -27,7 +27,7 @@ interface AppSidebarProps {
   scopeLabel: string;
 }
 
-export function AppSidebar({ categories, role, roleLabel }: AppSidebarProps) {
+export function AppSidebar({ categories, role, roleLabel, scopeLabel }: AppSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { setOpenMobile, isMobile } = useSidebar();
@@ -36,13 +36,23 @@ export function AppSidebar({ categories, role, roleLabel }: AppSidebarProps) {
   const normalizedPath =
     pathname === "/" ? homeHref : pathname.replace(/\/+$/, "");
 
+  const navItems = React.useMemo(
+    () => categories.flatMap((category) => category.items),
+    [categories]
+  );
+
+  React.useEffect(() => {
+    for (const item of navItems) {
+      router.prefetch(item.href);
+    }
+  }, [navItems, router]);
+
   const exactOnlyPaths = new Set([
     homeHref,
-    "/trains",
-    "/displays",
-    "/api-management",
-    "/divisional/displays",
-    "/station/displays",
+    "/divisions",
+    "/users",
+    "/simulator",
+    "/divisional/users",
   ]);
 
   const navigateTo = (href: string) => {
@@ -55,88 +65,71 @@ export function AppSidebar({ categories, role, roleLabel }: AppSidebarProps) {
   return (
     <Sidebar
       collapsible="icon"
-      className="border-r border-sidebar-border bg-[#0A192F] text-slate-200"
+      className="border-r border-slate-800/80 bg-[#0A192F] text-slate-200"
     >
       {/* Brand Header */}
       <div className="px-3.5 py-4">
         <button
           type="button"
           onClick={() => navigateTo(homeHref)}
-          className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-1 py-0.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#152D52] text-sky-300 ring-1 ring-sky-400/25">
-            <TrainFront className="size-5" />
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FACC15] to-amber-400 text-[#0A192F] shadow-sm">
+            <TrainFront className="size-5 stroke-[2.2]" />
           </div>
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-            <div className="truncate text-sm font-bold tracking-wide text-white">
+            <div className="truncate text-sm font-extrabold tracking-wide text-white">
               COACHGUIDE
             </div>
-            <div className="truncate text-[11px] font-semibold tracking-wider text-slate-200">
-              CENTRAL
-            </div>
-            <div className="truncate text-[10px] text-slate-400">
-              {role === "SUPER_ADMIN"
-                ? "Railway Coach Guidance System"
-                : `${roleLabel} • Coach Guidance`}
+            <div className="mt-0.5 truncate text-[11px] font-semibold tracking-wider text-sky-300">
+              {role === "SUPER_ADMIN" ? "CENTRAL" : scopeLabel.toUpperCase()}
             </div>
           </div>
         </button>
       </div>
 
-      <SidebarSeparator className="mx-3 bg-slate-700/50" />
+      <SidebarSeparator className="mx-3 bg-slate-700/45" />
 
-      {/* Role-Filtered Navigation Categories */}
-      <SidebarContent className="sidebar-scroll px-2 py-2.5">
-        {categories.map((category, index) => (
-          <React.Fragment key={category.id}>
-            {index > 0 && (
-              <SidebarSeparator className="mx-2 my-2 bg-slate-700/45" />
-            )}
-            <SidebarGroup className="p-0">
-              {category.label && (
-                <div className="px-2.5 pb-1.5 pt-0.5 text-[10px] font-semibold tracking-wider text-slate-400/80 uppercase group-data-[collapsible=icon]:hidden">
-                  {category.label}
-                </div>
-              )}
-              <SidebarGroupContent>
-                <SidebarMenu className="gap-0.5">
-                  {category.items.map((item) => {
-                    const Icon = getNavIcon(item.iconKey);
-                    const isActive =
-                      normalizedPath === item.href ||
-                      (!exactOnlyPaths.has(item.href) &&
-                        normalizedPath.startsWith(`${item.href}/`));
+      {/* Unified Single-List Navigation (No Bifurcation) */}
+      <SidebarContent className="sidebar-scroll px-2.5 py-3">
+        <SidebarGroup className="p-0">
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-1">
+              {navItems.map((item) => {
+                const Icon = getNavIcon(item.iconKey);
+                const isActive =
+                  normalizedPath === item.href ||
+                  (!exactOnlyPaths.has(item.href) &&
+                    normalizedPath.startsWith(`${item.href}/`));
 
-                    return (
-                      <SidebarMenuItem key={item.id}>
-                        <SidebarMenuButton
-                          type="button"
-                          isActive={isActive}
-                          tooltip={item.title}
-                          onMouseEnter={() => router.prefetch(item.href)}
-                          onClick={() => navigateTo(item.href)}
-                          className={cn(
-                            "h-9 cursor-pointer rounded-lg px-2.5 text-[13px] font-normal text-slate-300 transition-all duration-150",
-                            "hover:bg-white/8 hover:text-white",
-                            "data-active:bg-[#1D63DC] data-active:font-medium data-active:text-white data-active:shadow-sm"
-                          )}
-                        >
-                          <Icon
-                            className={cn(
-                              "size-4 shrink-0",
-                              isActive ? "text-white" : "text-slate-400"
-                            )}
-                          />
-                          <span className="truncate">{item.title}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </React.Fragment>
-        ))}
+                return (
+                  <SidebarMenuItem key={item.id}>
+                    <SidebarMenuButton
+                      type="button"
+                      isActive={isActive}
+                      tooltip={item.title}
+                      onMouseEnter={() => router.prefetch(item.href)}
+                      onClick={() => navigateTo(item.href)}
+                      className={cn(
+                        "h-10 cursor-pointer rounded-xl px-3 text-[13px] font-medium text-slate-300 transition-all duration-150",
+                        "hover:bg-white/8 hover:text-white",
+                        "data-active:bg-gradient-to-r data-active:from-blue-600 data-active:to-blue-500 data-active:font-semibold data-active:text-white data-active:shadow-sm data-active:ring-1 data-active:ring-white/15"
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          "size-4 shrink-0 transition-colors",
+                          isActive ? "text-white" : "text-slate-400"
+                        )}
+                      />
+                      <span className="truncate">{item.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
 
       <SidebarRail />

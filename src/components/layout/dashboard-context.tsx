@@ -1,23 +1,17 @@
 "use client";
 
 import * as React from "react";
-import {
-  EMPTY_DASHBOARD_SUMMARY,
-  GLOBAL_JURISDICTION_OPTION,
-} from "@/lib/dashboard-adapter";
+import { dashboardService } from "@/services/api.service";
 import type {
   AdminUserProfile,
-  DashboardSummaryData,
-  JurisdictionOption,
+  LiveDashboardSummary,
 } from "@/types/coachguide";
 
 interface DashboardContextValue {
-  jurisdictionId: string;
-  setJurisdictionId: (id: string) => void;
-  jurisdictions: JurisdictionOption[];
   isRefreshing: boolean;
   triggerRefresh: () => void;
-  summary: DashboardSummaryData;
+  ensureSummaryLoaded: () => void;
+  liveSummary: LiveDashboardSummary | null;
   user: AdminUserProfile;
   apiConnected: boolean;
 }
@@ -29,38 +23,54 @@ const DashboardContext = React.createContext<DashboardContextValue | null>(
 export function DashboardStateProvider({
   children,
   user,
-  initialJurisdictions = [GLOBAL_JURISDICTION_OPTION],
 }: {
   children: React.ReactNode;
   user: AdminUserProfile;
-  initialJurisdictions?: JurisdictionOption[];
 }) {
-  const [jurisdictionId, setJurisdictionId] = React.useState<string>(
-    initialJurisdictions[0]?.id ?? "GLOBAL"
-  );
+  const [liveSummary, setLiveSummary] = React.useState<LiveDashboardSummary | null>(null);
+  const [apiConnected, setApiConnected] = React.useState(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const inflightRef = React.useRef<Promise<void> | null>(null);
+  const loadedRef = React.useRef(false);
 
-  const triggerRefresh = React.useCallback(() => {
+  const fetchSummary = React.useCallback(async (force = false) => {
+    if (inflightRef.current) return inflightRef.current;
     setIsRefreshing(true);
-    // Future backend integration: trigger GET /api/v1/dashboard/summary query invalidation
-    const timer = window.setTimeout(() => {
-      setIsRefreshing(false);
-    }, 500);
-    return () => window.clearTimeout(timer);
+    const task = (async () => {
+      try {
+        const data = await dashboardService.summary(force);
+        setLiveSummary(data);
+        setApiConnected(true);
+        loadedRef.current = true;
+      } catch {
+        setApiConnected(false);
+      } finally {
+        setIsRefreshing(false);
+        inflightRef.current = null;
+      }
+    })();
+    inflightRef.current = task;
+    return task;
   }, []);
+
+  const ensureSummaryLoaded = React.useCallback(() => {
+    if (!loadedRef.current) {
+      void fetchSummary(false);
+    }
+  }, [fetchSummary]);
 
   const value = React.useMemo<DashboardContextValue>(
     () => ({
-      jurisdictionId,
-      setJurisdictionId,
-      jurisdictions: initialJurisdictions,
       isRefreshing,
-      triggerRefresh,
-      summary: EMPTY_DASHBOARD_SUMMARY,
+      triggerRefresh: () => {
+        void fetchSummary(true);
+      },
+      ensureSummaryLoaded,
+      liveSummary,
       user,
-      apiConnected: false,
+      apiConnected,
     }),
-    [initialJurisdictions, isRefreshing, jurisdictionId, triggerRefresh, user]
+    [apiConnected, ensureSummaryLoaded, fetchSummary, isRefreshing, liveSummary, user]
   );
 
   return (

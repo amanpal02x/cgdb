@@ -1,16 +1,27 @@
-import { Suspense } from "react";
 import { DisplayBoard } from "@/components/kiosk/display-board";
+import { fetchInitialBoardForSsr } from "@/lib/server-board";
 
-export default function DisplayStationPage() {
+export const dynamic = "force-dynamic";
+
+export default async function DisplayStationPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ stationCode?: string }>;
+  searchParams: Promise<{ k?: string }>;
+}) {
+  const [{ stationCode }, { k }] = await Promise.all([params, searchParams]);
+  const { initialBoard, initialError } = await fetchInitialBoardForSsr(
+    stationCode,
+    k
+  );
+
   return (
-    <Suspense
-      fallback={
-        <div className="h-dvh w-screen bg-[#081625] text-white flex items-center justify-center text-sm">
-          Loading display...
-        </div>
-      }
-    >
-      <DisplayBoard />
-    </Suspense>
+    <DisplayBoard
+      stationCode={stationCode}
+      displayKey={k}
+      initialBoard={initialBoard}
+      initialError={initialError}
+    />
   );
 }

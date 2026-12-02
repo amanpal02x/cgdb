@@ -4,50 +4,61 @@ import * as React from "react";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppSidebar } from "@/components/layout/app-sidebar";
-import { TopHeader } from "@/components/layout/top-header";
+import { AuthGuard } from "@/components/layout/auth-guard";
 import { DashboardStateProvider } from "@/components/layout/dashboard-context";
+import { TopHeader } from "@/components/layout/top-header";
 import { getNavCategoriesForRole } from "@/config/navigation";
-import {
-  GLOBAL_JURISDICTION_OPTION,
-  SUPER_ADMIN_SHELL_IDENTITY,
-} from "@/lib/dashboard-adapter";
-import type {
-  AdminUserProfile,
-  JurisdictionOption,
-  NavCategoryConfig,
-} from "@/types/coachguide";
+import { useAuth } from "@/hooks/use-auth";
+import type { AdminUserProfile, UserRole } from "@/types/coachguide";
 
 interface DashboardShellProps {
   children: React.ReactNode;
-  user?: AdminUserProfile;
-  jurisdictions?: JurisdictionOption[];
-  sidebarCategories?: NavCategoryConfig[];
+  allowedRoles?: UserRole[];
 }
 
-/**
- * Reusable Dashboard Shell
- * Supports Super Admin, Divisional Admin, and Station Admin roles.
- */
-export function DashboardShell({
-  children,
-  user = SUPER_ADMIN_SHELL_IDENTITY,
-  jurisdictions = [GLOBAL_JURISDICTION_OPTION],
-  sidebarCategories,
-}: DashboardShellProps) {
-  const categories = React.useMemo(
-    () => sidebarCategories ?? getNavCategoriesForRole(user.role),
-    [sidebarCategories, user.role]
-  );
+function toProfile(user: NonNullable<ReturnType<typeof useAuth>["user"]>): AdminUserProfile {
+  const roleLabel =
+    user.role === "SUPER_ADMIN"
+      ? "Super Admin"
+      : user.role === "DIVISIONAL_ADMIN"
+        ? "Divisional Admin"
+        : "Station Admin";
+  const scopeLabel =
+    user.role === "SUPER_ADMIN"
+      ? "Global Scope"
+      : user.role === "DIVISIONAL_ADMIN"
+        ? user.divisionName || user.divisionCode || "Division Scope"
+        : user.stationName || user.stationCode || "Station Scope";
+
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    roleLabel,
+    scopeLabel,
+    divisionId: user.divisionId,
+    divisionName: user.divisionName,
+    stationCode: user.stationCode,
+  };
+}
+
+function ShellBody({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (!user) return null;
+
+  const profile = toProfile(user);
+  const categories = getNavCategoriesForRole(user.role);
 
   return (
     <TooltipProvider delay={150}>
-      <DashboardStateProvider user={user} initialJurisdictions={jurisdictions}>
+      <DashboardStateProvider user={profile}>
         <SidebarProvider defaultOpen={true}>
           <AppSidebar
             categories={categories}
-            role={user.role}
-            roleLabel={user.roleLabel}
-            scopeLabel={user.scopeLabel}
+            role={profile.role}
+            roleLabel={profile.roleLabel}
+            scopeLabel={profile.scopeLabel}
           />
           <SidebarInset className="min-w-0 bg-background">
             <TopHeader />
@@ -58,5 +69,13 @@ export function DashboardShell({
         </SidebarProvider>
       </DashboardStateProvider>
     </TooltipProvider>
+  );
+}
+
+export function DashboardShell({ children, allowedRoles }: DashboardShellProps) {
+  return (
+    <AuthGuard allowedRoles={allowedRoles}>
+      <ShellBody>{children}</ShellBody>
+    </AuthGuard>
   );
 }

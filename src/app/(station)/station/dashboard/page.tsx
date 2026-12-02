@@ -1,10 +1,5 @@
-import type { Metadata } from "next";
-import { RoleDashboardView } from "@/components/dashboard/role-dashboard-view";
-
-export const metadata: Metadata = {
-  title: "Station Dashboard",
-};
+import { RoleDashboard } from "@/components/dashboard/role-dashboard";
 
 export default function StationDashboardPage() {
-  return <RoleDashboardView role="STATION_ADMIN" />;
+  return <RoleDashboard />;
 }

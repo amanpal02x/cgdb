@@ -122,3 +122,48 @@ export function formatCountValue(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
   return new Intl.NumberFormat("en-IN").format(value);
 }
+
+/**
+ * Formats delay minutes into compact hours and minutes (e.g. "2h 50m", "2h", "45m").
+ */
+export function formatDelayHoursMinutes(delayMinutes: number): string {
+  const safeMin = Math.max(0, Math.round(delayMinutes));
+  const hours = Math.floor(safeMin / 60);
+  const mins = safeMin % 60;
+  if (hours > 0) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  return `${safeMin}m`;
+}
+
+export function getTrainArrivalStatusBadge(tr: {
+  cancelled?: boolean;
+  liveStatus?: string;
+  delayMinutes: number;
+}): { label: string; className: string } {
+  const delayed = tr.delayMinutes > 0;
+  const dur = delayed ? formatDelayHoursMinutes(tr.delayMinutes) : "";
+
+  if (tr.cancelled) {
+    return { label: "Cancelled", className: "bg-red-100 text-red-700" };
+  }
+  if (delayed) {
+    const prefix =
+      tr.liveStatus === "ARRIVED"
+        ? "Arrived · Delayed"
+        : tr.liveStatus === "DEPARTED"
+          ? "Departed · Delayed"
+          : "Delayed";
+    return {
+      label: `${prefix} ${dur}`,
+      className: "bg-red-100 text-red-700",
+    };
+  }
+  if (tr.liveStatus === "ARRIVED") {
+    return { label: "Arrived", className: "bg-emerald-100 text-emerald-800" };
+  }
+  if (tr.liveStatus === "DEPARTED") {
+    return { label: "Departed", className: "bg-amber-100 text-amber-800" };
+  }
+  return { label: "On Time", className: "bg-emerald-100 text-emerald-800" };
+}

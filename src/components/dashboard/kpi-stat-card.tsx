@@ -54,6 +54,8 @@ interface KpiStatCardProps {
   icon: LucideIcon;
   tone?: KpiTone;
   href?: string;
+  onClick?: () => void;
+  actionHint?: string;
   className?: string;
 }
 
@@ -63,36 +65,47 @@ export function KpiStatCard({
   icon: Icon,
   tone = "blue",
   href,
+  onClick,
+  actionHint,
   className,
 }: KpiStatCardProps) {
   const styles = TONE_STYLES[tone];
   const displayValue = formatCountValue(value);
+  const interactive = Boolean(href || onClick);
 
   const cardInner = (
     <Card
       className={cn(
-        "border border-slate-200/90 bg-white py-4 shadow-2xs ring-0 transition-all duration-200",
-        href &&
+        "h-full border border-slate-200/90 bg-white py-3 shadow-2xs ring-0 transition-all duration-200",
+        interactive &&
           "group cursor-pointer hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md",
         className
       )}
     >
-      <CardContent className="flex flex-col items-center justify-center px-3 text-center">
-        <div
-          className={cn(
-            "mb-2 flex size-9 items-center justify-center rounded-lg transition-transform duration-200",
-            href && "group-hover:scale-105",
-            styles.iconText
-          )}
-        >
-          <Icon className="size-6 stroke-[1.75]" />
+      <CardContent className="flex items-center justify-between gap-3 px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-lg transition-transform duration-200",
+              interactive && "group-hover:scale-105",
+              styles.pillBg,
+              styles.iconText
+            )}
+          >
+            <Icon className="size-4.5 stroke-[1.75]" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-slate-700">{title}</p>
+            {actionHint && (
+              <p className="truncate text-[11px] font-medium text-blue-600 group-hover:underline">
+                {actionHint}
+              </p>
+            )}
+          </div>
         </div>
-        <p className="line-clamp-1 text-xs font-medium text-slate-600">
-          {title}
-        </p>
         <div
           className={cn(
-            "mt-2.5 flex h-8 w-full items-center justify-center rounded-md font-mono text-base font-semibold",
+            "flex min-w-[2.75rem] shrink-0 items-center justify-center rounded-md px-2.5 py-1 font-mono text-base font-bold tabular-nums",
             styles.pillBg,
             styles.pillText
           )}
@@ -107,10 +120,22 @@ export function KpiStatCard({
     return (
       <Link
         href={href}
-        className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {cardInner}
       </Link>
+    );
+  }
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="block h-full w-full rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {cardInner}
+      </button>
     );
   }
 

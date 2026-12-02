@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { apiUrl } from "@/lib/legacy-api";
 import {
@@ -210,14 +209,27 @@ function getDirectionArrowLabel(
   station: DisplayBoardState["station"] | undefined,
   lang: Lang
 ): string {
+  const cleanName = (raw?: string) =>
+    (raw || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+
+  if (train.destName || train.dest) {
+    const cleanedDest = cleanName(train.destName || train.dest) || train.dest;
+    return lang === "HI"
+      ? getHindiStationName({
+          code: train.dest,
+          name: cleanedDest,
+        })
+      : cleanedDest.toUpperCase();
+  }
+
   const towards =
     train.direction === "UP"
       ? formatTowardsStation(station?.upTowardsLabel, lang)
       : train.direction === "DOWN"
         ? formatTowardsStation(station?.downTowardsLabel, lang)
         : null;
-  if (towards) return towards;
-  return getDestinationLabel(train, station, lang);
+  if (towards) return cleanName(towards) || towards;
+  return cleanName(getDestinationLabel(train, station, lang));
 }
 
 function getOriginLabel(train: TrainBoardItem, lang: Lang): string | null {
@@ -288,40 +300,44 @@ function formatStatusLabel(
   },
   lang: Lang
 ): { text: string; toneClass: string; showExtraDelay: boolean } {
-  const lightBlueStatusTone =
-    "bg-sky-100 text-sky-700 border border-sky-300 font-bold animate-status-blink";
+  const greenOnTimeStatusTone =
+    "bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold";
+  const amberDepartedStatusTone =
+    "bg-amber-100 text-amber-800 border border-amber-300 font-bold";
+  const redDelayedStatusTone =
+    "bg-red-100 text-red-700 border border-red-300 font-bold";
 
   if (tr.cancelled) {
     return {
       text: lang === "HI" ? "रद्द" : "Cancelled",
-      toneClass: lightBlueStatusTone,
+      toneClass: redDelayedStatusTone,
       showExtraDelay: false,
     };
   }
   if (tr.liveStatus === "ARRIVED") {
     return {
       text: lang === "HI" ? "आगमन" : "Arrived",
-      toneClass: lightBlueStatusTone,
+      toneClass: tr.delayMinutes > 0 ? redDelayedStatusTone : greenOnTimeStatusTone,
       showExtraDelay: tr.delayMinutes > 0,
     };
   }
   if (tr.liveStatus === "DEPARTED") {
     return {
       text: lang === "HI" ? "प्रस्थान" : "Departed",
-      toneClass: lightBlueStatusTone,
+      toneClass: tr.delayMinutes > 0 ? redDelayedStatusTone : amberDepartedStatusTone,
       showExtraDelay: tr.delayMinutes > 0,
     };
   }
   if (tr.delayMinutes <= 0) {
     return {
       text: lang === "HI" ? "समय पर" : "On time",
-      toneClass: lightBlueStatusTone,
+      toneClass: greenOnTimeStatusTone,
       showExtraDelay: false,
     };
   }
   return {
     text: formatDelayedText(tr.delayMinutes, lang),
-    toneClass: lightBlueStatusTone,
+    toneClass: redDelayedStatusTone,
     showExtraDelay: false,
   };
 }
@@ -348,7 +364,7 @@ function TrainGuidanceCard({
   const isMulti = multiTrainCount >= 2;
 
   const arrowSign = (
-    <div className="shrink-0 w-[clamp(5.75rem,9vw,9.25rem)] rounded-xl border border-[#0B2A5B]/25 bg-gradient-to-b from-slate-50 to-slate-100/90 px-2 py-1 flex flex-col items-center justify-center text-center gap-0.5 shadow-sm">
+    <div className="shrink-0 w-[clamp(6.25rem,10vw,10rem)] rounded-xl border border-[#0B2A5B]/25 bg-gradient-to-b from-slate-50 to-slate-100/90 px-2 py-1 flex flex-col items-center justify-center text-center gap-0.5 shadow-sm">
       <DirectionArrowIcon
         direction={isDown ? "right" : "left"}
         className="w-[clamp(1.75rem,2.8vw,2.6rem)] h-[clamp(0.95rem,1.8vh,1.4rem)] text-[#0B2A5B] shrink-0"
@@ -400,12 +416,18 @@ function TrainGuidanceCard({
             )}
           </span>
           {train.liveStatus === "ARRIVED" && (
-            <span className="shrink-0 inline-block rounded-lg bg-sky-100 border border-sky-300 px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] text-sky-700 font-bold leading-tight animate-status-blink">
+            <span
+              className={`shrink-0 inline-block rounded-lg border px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] font-bold leading-tight ${
+                train.delayMinutes > 0
+                  ? "bg-red-100 border-red-300 text-red-700"
+                  : "bg-emerald-100 border-emerald-300 text-emerald-800"
+              }`}
+            >
               {lang === "HI" ? "आगमन" : "Arrived"}
             </span>
           )}
           {train.delayMinutes > 0 && (
-            <span className="shrink-0 inline-block rounded-lg bg-sky-100 border border-sky-300 px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] text-sky-700 font-bold leading-tight animate-status-blink">
+            <span className="shrink-0 inline-block rounded-lg bg-red-100 border border-red-300 px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] text-red-700 font-bold leading-tight">
               {formatDelayedText(train.delayMinutes, lang)}
             </span>
           )}
@@ -521,22 +543,48 @@ function TrainGuidanceCard({
 
 export function DisplayBoard({
   stationCode: stationCodeProp,
+  displayKey: displayKeyProp = "",
+  initialBoard = null,
+  initialError = null,
 }: {
   stationCode?: string;
+  displayKey?: string;
+  initialBoard?: DisplayBoardState | null;
+  initialError?: string | null;
 }) {
   const routeParams = useParams<{ stationCode?: string }>();
+  const displayKey = displayKeyProp.trim();
   const stationCode = stationCodeProp ?? routeParams?.stationCode;
   const [boardSync, setBoardSync] = useState<{
     board: DisplayBoardState;
     receivedAtMs: number;
-  } | null>(null);
+  } | null>(() =>
+    initialBoard
+      ? {
+          board: initialBoard,
+          receivedAtMs: Date.parse(initialBoard.generatedAt) || 0,
+        }
+      : null
+  );
   const [nowMs, setNowMs] = useState<number | null>(null);
-  const [notFoundError, setNotFoundError] = useState<string | null>(null);
+  const [notFoundError, setNotFoundError] = useState<string | null>(initialError);
   const [activeIdx, setActiveIdx] = useState(0);
   const [lang, setLang] = useState<Lang>("EN");
   const board = boardSync?.board ?? null;
   const boardReceivedAtMs = boardSync?.receivedAtMs ?? 0;
   const effectiveNowMs = nowMs ?? boardReceivedAtMs;
+
+  const enterFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+        return true;
+      }
+      return Boolean(document.fullscreenElement);
+    } catch {
+      return false;
+    }
+  }, []);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -551,6 +599,28 @@ export function DisplayBoard({
   }, []);
 
   useEffect(() => {
+    let cleanupListeners = () => {};
+
+    const attachGestureFallback = () => {
+      const onFirstInteraction = () => {
+        void enterFullscreen();
+        window.removeEventListener("pointerdown", onFirstInteraction, true);
+        window.removeEventListener("keydown", onFirstInteraction, true);
+      };
+      window.addEventListener("pointerdown", onFirstInteraction, true);
+      window.addEventListener("keydown", onFirstInteraction, true);
+      cleanupListeners = () => {
+        window.removeEventListener("pointerdown", onFirstInteraction, true);
+        window.removeEventListener("keydown", onFirstInteraction, true);
+      };
+    };
+
+    void enterFullscreen().then((entered) => {
+      if (!entered && !document.fullscreenElement) {
+        attachGestureFallback();
+      }
+    });
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "f" || e.key === "F") {
         void toggleFullscreen();
@@ -560,9 +630,10 @@ export function DisplayBoard({
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      cleanupListeners();
       window.removeEventListener("keydown", onKey);
     };
-  }, [toggleFullscreen]);
+  }, [enterFullscreen, toggleFullscreen]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -571,11 +642,24 @@ export function DisplayBoard({
     return () => clearInterval(id);
   }, []);
 
+  // Strictly lock browser navigation on station kiosk display (no back/forward exit)
+  useEffect(() => {
+    const lockHistory = () => {
+      window.history.pushState(null, "", window.location.href);
+    };
+    lockHistory();
+    window.addEventListener("popstate", lockHistory);
+    return () => {
+      window.removeEventListener("popstate", lockHistory);
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
-    const qs = stationCode
-      ? `?station=${encodeURIComponent(stationCode.toUpperCase())}`
-      : "";
+    const params = new URLSearchParams();
+    if (stationCode) params.set("station", stationCode.toUpperCase());
+    if (displayKey) params.set("k", displayKey);
+    const qs = params.toString() ? `?${params.toString()}` : "";
 
     const applyBoard = (data: DisplayBoardState) => {
       const receivedAtMs = Date.now();
@@ -607,7 +691,9 @@ export function DisplayBoard({
         // SSE or next poll will update when backend is available
       }
     };
-    void loadBoard();
+    if (!initialBoard) {
+      void loadBoard();
+    }
 
     const pollId = setInterval(() => {
       void loadBoard();
@@ -620,7 +706,11 @@ export function DisplayBoard({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
-    const es = new EventSource(apiUrl(`/api/board/stream${qs}`));
+    const streamParams = new URLSearchParams(params);
+    streamParams.set("skipInitial", "1");
+    const es = new EventSource(
+      apiUrl(`/api/board/stream?${streamParams.toString()}`)
+    );
     es.onmessage = (ev) => {
       try {
         const parsed = JSON.parse(ev.data) as DisplayBoardState;
@@ -638,7 +728,7 @@ export function DisplayBoard({
       document.removeEventListener("visibilitychange", onVisibility);
       es.close();
     };
-  }, [stationCode]);
+  }, [stationCode, displayKey, initialBoard]);
 
   const stationCodeValue = board?.station?.code;
   const stationNameValue = board?.station?.name;
@@ -706,16 +796,31 @@ export function DisplayBoard({
             {notFoundError}
           </h1>
           <p className="text-sm text-slate-600">
-            Add this station in Setup first to enable its dedicated full-screen
-            display URL.
+            This display screen is locked to station{" "}
+            <span className="font-mono font-bold">
+              {stationCode?.toUpperCase() || "UNKNOWN"}
+            </span>
+            . Contact your station administrator if this URL is not active yet.
           </p>
-          <Link
-            href="/setup"
-            className="inline-block px-5 py-2.5 rounded-lg bg-[#0A192F] hover:bg-[#13294B] text-white font-semibold text-sm transition"
-          >
-            Open Station Setup
-          </Link>
         </div>
+      </div>
+    );
+  }
+
+  if (board && board.displayEnabled === false) {
+    return (
+      <div
+        onDoubleClick={toggleFullscreen}
+        className="h-dvh w-screen bg-[#050b14] text-slate-200 flex flex-col items-center justify-center px-8 text-center select-none gap-3"
+      >
+        <div className="text-[clamp(0.85rem,1.6vh,1.1rem)] font-semibold uppercase tracking-[0.22em] text-amber-400">
+          {stationLabel}
+        </div>
+        <h1 className="text-[clamp(1.5rem,3.6vh,2.75rem)] font-semibold tracking-wide text-white">
+          {lang === "HI"
+            ? "अपडेट शीघ्र ही पुनः शुरू होंगे"
+            : "Updates will resume shortly"}
+        </h1>
       </div>
     );
   }
@@ -816,11 +921,15 @@ export function DisplayBoard({
                         : "py-14 text-[clamp(1.1rem,2.3vh,1.55rem)]"
                     }`}
                   >
-                    {board?.apiHealth.status === "ERROR"
-                      ? `RailKit API: ${board.apiHealth.lastError}`
-                      : lang === "HI"
-                        ? "कोई आगामी गाड़ी नहीं मिली"
-                        : "No upcoming trains found"}
+                    {!board
+                      ? lang === "HI"
+                        ? "गाड़ियों की जानकारी लोड हो रही है..."
+                        : "Loading live train data..."
+                      : board.apiHealth.status === "ERROR"
+                        ? `RailKit API: ${board.apiHealth.lastError}`
+                        : lang === "HI"
+                          ? "कोई आगामी गाड़ी नहीं मिली"
+                          : "No upcoming trains found"}
                   </td>
                 </tr>
               ) : (

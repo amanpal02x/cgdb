@@ -1,10 +1,5 @@
-import type { Metadata } from "next";
-import { SuperAdminDashboardView } from "@/components/dashboard/super-admin-dashboard-view";
+import { RoleDashboard } from "@/components/dashboard/role-dashboard";
 
-export const metadata: Metadata = {
-  title: "Central Dashboard",
-};
-
-export default function CentralDashboardPage() {
-  return <SuperAdminDashboardView />;
+export default function SuperAdminDashboardPage() {
+  return <RoleDashboard />;
 }

@@ -1,54 +1,68 @@
-/**
- * COACHGUIDE CENTRAL — Shared Frontend Contracts
- * Derived from Frontend Development Specification v1.1 (/api/v1).
- * Designed for reuse across Super Admin, Divisional Admin, and Station Admin dashboards.
- */
-
 export type UserRole =
   | "SUPER_ADMIN"
   | "DIVISIONAL_ADMIN"
   | "STATION_ADMIN";
 
-export type DirectionStatus = "UP" | "DOWN" | "UNKNOWN";
-
-export type PlatformConfidence = "CURRENT" | "PROVISIONAL" | "UNKNOWN";
-
-export type MappingStatus = "VALIDATED" | "PROVISIONAL" | "BLOCKED" | "STALE";
-
-export type DeviceStatus =
-  | "AWAITING_PAIRING"
-  | "ONLINE"
-  | "OFFLINE"
-  | "DISABLED";
-
-export type CommandStatus =
-  | "PENDING"
-  | "DELIVERED"
-  | "APPLIED"
-  | "FAILED"
-  | "EXPIRED";
-
-export type AlertSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
-
-export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "ESCALATED";
-
-export interface PaginatedResponse<T> {
-  items: T[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
-export interface ApiErrorResponse {
+export interface DivisionRecord {
+  id: string;
   code: string;
-  message: string;
-  requestId: string;
-  fieldErrors?: Record<string, string[]>;
+  name: string;
+  zoneCode: string;
+  stationCount?: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface AsyncJobResponse {
-  jobId: string;
-  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+export interface ManagedUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  divisionId: string | null;
+  divisionCode?: string | null;
+  divisionName?: string | null;
+  stationCode: string | null;
+  stationName?: string | null;
+  isActive: boolean;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LiveDashboardSummary {
+  counts: {
+    divisions: number;
+    stations: number;
+    platforms: number;
+    users: number;
+    upcomingArrivals: number;
+  };
+  stations: Array<{
+    stationCode: string;
+    stationName: string;
+    zoneCode: string;
+    division: string;
+    platformCount: number;
+    stoppingTrainCount: number;
+    displayEnabled?: boolean;
+    displayPath: string;
+  }>;
+  upcomingArrivals: Array<{
+    stationCode: string;
+    stationName: string;
+    trainNo: string;
+    trainName: string;
+    expectedArrival: string;
+    delayMinutes: number;
+    platform: string;
+    stage: string;
+    liveStatus: string;
+  }>;
+  apiHealth: {
+    status: string;
+    hasApiKey: boolean;
+    lastError: string | null;
+  };
 }
 
 export interface JurisdictionOption {
@@ -88,49 +102,25 @@ export interface DisplayHealthMetrics {
   pendingCommands: number | null;
 }
 
-export interface UpcomingArrivalItem {
-  id: string;
-  trainNumber: string;
-  trainName: string;
-  stationCode: string;
-  stationName: string;
-  direction: DirectionStatus;
-  normalPlatform: string | null;
-  reportedPlatform: string | null;
-  platformConfidence: PlatformConfidence;
-  etaUtc: string | null;
-  delayMinutes: number | null;
-  guidanceWindow: "T60" | "T15" | "T10" | "NONE";
-  mappingStatus: MappingStatus;
-}
-
-export interface AlertItem {
-  id: string;
-  severity: AlertSeverity;
-  source: string;
-  affectedResource: string;
-  resourceRoute?: string;
-  message: string;
-  createdAtUtc: string;
-  status: AlertStatus;
-  ownerName: string | null;
-}
-
 export interface DashboardSummaryData {
   counts: DashboardCounts;
   stationReadiness: StationReadinessMetrics;
   displayHealth: DisplayHealthMetrics;
-  upcomingArrivals: UpcomingArrivalItem[];
-  recentAlerts: AlertItem[];
+  upcomingArrivals: unknown[];
+  recentAlerts: unknown[];
   lastRefreshedUtc: string | null;
 }
 
 export interface AdminUserProfile {
+  id?: string;
   name: string;
   email: string;
   role: UserRole;
   roleLabel: string;
   scopeLabel: string;
+  divisionId?: string | null;
+  divisionName?: string | null;
+  stationCode?: string | null;
 }
 
 export interface NavItemConfig {
@@ -144,8 +134,6 @@ export interface NavItemConfig {
   backendEndpoints: string[];
   roles: UserRole[];
   categoryId: string;
-  tableColumns?: string[];
-  primaryActions?: string[];
 }
 
 export interface NavCategoryConfig {

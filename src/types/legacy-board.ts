@@ -42,8 +42,10 @@ export interface StoppingTrainRecord {
 export interface DevTestTrainOverride {
   trainNo: string;
   trainName: string;
+  dest?: string;
+  destName?: string;
   platform: string;
-  direction: "UP" | "DOWN";
+  direction: "UP" | "DOWN" | "AUTO";
   expectedArrival: string;
   delayMinutes: number;
   coaches?: string[];
@@ -56,6 +58,10 @@ export interface StationConfig {
   stationNameHindi: string;
   zoneCode: string;
   division: string;
+  divisionId?: string | null;
+  displayToken?: string;
+  displayPath?: string;
+  displayEnabled?: boolean;
   upTowardsLabel: string;
   downTowardsLabel: string;
   upNeighborCodes: string[];
@@ -165,6 +171,7 @@ export interface DisplayBoardState {
     downTowardsLabel: string;
   };
   mode: "LIVE" | "SIMULATED";
+  displayEnabled?: boolean;
   windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";
   rotationSeconds: number;
   languageIntervalSeconds: number;
