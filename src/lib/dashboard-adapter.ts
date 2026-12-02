@@ -1,0 +1,124 @@
+import type {
+  AdminUserProfile,
+  DashboardSummaryData,
+  JurisdictionOption,
+  UserRole,
+} from "@/types/coachguide";
+
+/**
+ * Empty baseline summary matching /api/v1/dashboard/summary.
+ * Zero dummy data: all metrics start as null and render as "—".
+ */
+export const EMPTY_DASHBOARD_SUMMARY: DashboardSummaryData = {
+  counts: {
+    divisions: null,
+    stations: null,
+    upcomingArrivals: null,
+    onlineDisplays: null,
+    offlineDisplays: null,
+    activeAlerts: null,
+  },
+  stationReadiness: {
+    totalStations: null,
+    activeStations: null,
+    inOnboarding: null,
+    pendingApproval: null,
+    directionVerifiedCount: null,
+    platformsApprovedCount: null,
+    zonesValidatedCount: null,
+    displaysPairedCount: null,
+  },
+  displayHealth: {
+    totalDevices: null,
+    online: null,
+    offline: null,
+    awaitingPairing: null,
+    disabled: null,
+    staleHeartbeats: null,
+    pendingCommands: null,
+  },
+  upcomingArrivals: [],
+  recentAlerts: [],
+  lastRefreshedUtc: null,
+};
+
+export const GLOBAL_JURISDICTION_OPTION: JurisdictionOption = {
+  id: "GLOBAL",
+  label: "All Jurisdictions (Global)",
+  level: "GLOBAL",
+};
+
+export const ROLE_JURISDICTION_DEFAULTS: Record<UserRole, JurisdictionOption> =
+  {
+    SUPER_ADMIN: GLOBAL_JURISDICTION_OPTION,
+    DIVISIONAL_ADMIN: {
+      id: "DIVISION_SCOPED",
+      label: "Assigned Division",
+      level: "DIVISION",
+    },
+    STATION_ADMIN: {
+      id: "STATION_SCOPED",
+      label: "Assigned Station",
+      level: "STATION",
+    },
+  };
+
+export const ROLE_HOME_PATH: Record<UserRole, string> = {
+  SUPER_ADMIN: "/dashboard",
+  DIVISIONAL_ADMIN: "/divisional/dashboard",
+  STATION_ADMIN: "/station/dashboard",
+};
+
+export const ROLE_SHELL_IDENTITIES: Record<UserRole, AdminUserProfile> = {
+  SUPER_ADMIN: {
+    name: "Super Administrator",
+    email: "—",
+    role: "SUPER_ADMIN",
+    roleLabel: "Super Admin",
+    scopeLabel: "Global Scope",
+  },
+  DIVISIONAL_ADMIN: {
+    name: "Divisional Administrator",
+    email: "—",
+    role: "DIVISIONAL_ADMIN",
+    roleLabel: "Divisional Admin",
+    scopeLabel: "Division Scope",
+  },
+  STATION_ADMIN: {
+    name: "Station Administrator",
+    email: "—",
+    role: "STATION_ADMIN",
+    roleLabel: "Station Admin",
+    scopeLabel: "Station Scope",
+  },
+};
+
+export const SUPER_ADMIN_SHELL_IDENTITY = ROLE_SHELL_IDENTITIES.SUPER_ADMIN;
+
+/**
+ * Formats an ISO-8601 UTC timestamp for display in Asia/Kolkata (IST).
+ * Returns "—" when timestamp is null or unavailable.
+ */
+export function formatIstTimestamp(isoUtc: string | null | undefined): string {
+  if (!isoUtc) return "—";
+  const parsed = new Date(isoUtc);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(parsed);
+}
+
+/**
+ * Formats nullable numeric counts consistently as "—".
+ */
+export function formatCountValue(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return new Intl.NumberFormat("en-IN").format(value);
+}
