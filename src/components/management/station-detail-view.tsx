@@ -22,6 +22,7 @@ import { SectionCard } from "@/components/dashboard/section-card";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { FormModal } from "@/components/ui/form-modal";
 import { useAuth } from "@/hooks/use-auth";
+import { copyText } from "@/lib/clipboard";
 import { getTrainArrivalStatusBadge, ROLE_HOME_PATH } from "@/lib/dashboard-adapter";
 import { stationsService } from "@/services/api.service";
 import type { DisplayBoardState, PlatformConfig, StationConfig } from "@/types/legacy-board";
@@ -237,7 +238,7 @@ export function StationDetailView() {
       : `${window.location.origin}${displayPath}`;
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(fullDisplayUrl).catch(() => null);
+    await copyText(fullDisplayUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

@@ -20,7 +20,8 @@ const COACHES_PER_ZONE = 4;
 const GUIDANCE_WINDOW_MIN = 30;
 const PAST_EXPECTED_GRACE_MIN = 15;
 const BOARD_TICK_MS = 15_000;
-const BOARD_POLL_MS = 30_000;
+const BOARD_POLL_DISCONNECTED_MS = 30_000;
+const BOARD_POLL_CONNECTED_MS = 120_000;
 
 function parseClockMinutes(value?: string | null): number | null {
   if (!value) return null;
@@ -661,8 +662,12 @@ export function DisplayBoard({
     if (displayKey) params.set("k", displayKey);
     const qs = params.toString() ? `?${params.toString()}` : "";
 
+    let sseConnected = false;
+    let lastUpdatedAtMs = initialBoard ? Date.now() : 0;
+
     const applyBoard = (data: DisplayBoardState) => {
       const receivedAtMs = Date.now();
+      lastUpdatedAtMs = receivedAtMs;
       setNotFoundError(null);
       setBoardSync({ board: data, receivedAtMs });
       setNowMs(receivedAtMs);
@@ -696,8 +701,11 @@ export function DisplayBoard({
     }
 
     const pollId = setInterval(() => {
-      void loadBoard();
-    }, BOARD_POLL_MS);
+      const staleMs = Date.now() - lastUpdatedAtMs;
+      if (!sseConnected || staleMs >= BOARD_POLL_CONNECTED_MS) {
+        void loadBoard();
+      }
+    }, BOARD_POLL_DISCONNECTED_MS);
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -711,7 +719,14 @@ export function DisplayBoard({
     const es = new EventSource(
       apiUrl(`/api/board/stream?${streamParams.toString()}`)
     );
+    es.onopen = () => {
+      sseConnected = true;
+    };
+    es.onerror = () => {
+      sseConnected = false;
+    };
     es.onmessage = (ev) => {
+      sseConnected = true;
       try {
         const parsed = JSON.parse(ev.data) as DisplayBoardState;
         if (active) {

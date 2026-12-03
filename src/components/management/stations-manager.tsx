@@ -18,6 +18,7 @@ import { SectionCard } from "@/components/dashboard/section-card";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { FormModal } from "@/components/ui/form-modal";
 import { useAuth } from "@/hooks/use-auth";
+import { copyText } from "@/lib/clipboard";
 import { divisionsService, stationsService } from "@/services/api.service";
 import type { DivisionRecord } from "@/types/coachguide";
 import type { StationConfig } from "@/types/legacy-board";
@@ -197,7 +198,7 @@ export function StationsManager() {
   const copyDisplayUrl = async (code: string, displayPath?: string) => {
     const path = displayPath || `/display/${code.toLowerCase()}`;
     const full = buildFullUrl(path);
-    await navigator.clipboard.writeText(full).catch(() => null);
+    await copyText(full);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
   };
