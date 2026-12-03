@@ -233,16 +233,6 @@ function getDirectionArrowLabel(
   return cleanName(getDestinationLabel(train, station, lang));
 }
 
-function getOriginLabel(train: TrainBoardItem, lang: Lang): string | null {
-  if (!train.sourceName && !train.source) return null;
-  return lang === "HI"
-    ? getHindiStationName({
-        code: train.source,
-        name: train.sourceName || train.source,
-      })
-    : (train.sourceName || train.source).toUpperCase();
-}
-
 function DirectionArrowIcon({
   direction,
   className,
@@ -357,9 +347,7 @@ function TrainGuidanceCard({
   multiTrainCount: number;
 }) {
   const coachZones = buildCoachZones(train);
-  const destinationLabel = getDestinationLabel(train, station, lang);
   const arrowLabel = getDirectionArrowLabel(train, station, lang);
-  const originLabel = getOriginLabel(train, lang);
   const isDown = train.direction === "DOWN";
   const isDense = multiTrainCount >= 3;
   const isMulti = multiTrainCount >= 2;
@@ -410,11 +398,6 @@ function TrainGuidanceCard({
             {lang === "HI"
               ? `${getHindiTrainName(train)} · अपेक्षित ${train.expectedArrival}`
               : `${train.trainName} · Expected ${train.expectedArrival}`}
-            {originLabel && destinationLabel && (
-              <span className="ml-2 text-slate-600 font-bold">
-                · {originLabel} → {destinationLabel}
-              </span>
-            )}
           </span>
           {train.liveStatus === "ARRIVED" && (
             <span
