@@ -66,6 +66,12 @@ export function StationDetailView() {
   const [savingPlatforms, setSavingPlatforms] = React.useState(false);
   const [platformModalError, setPlatformModalError] = React.useState<string | null>(null);
 
+  const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const hiddenCoachTrainSet = React.useMemo(
+    () => new Set((station?.hiddenCoachTrains || []).map((t) => String(t).trim()).filter(Boolean)),
+    [station?.hiddenCoachTrains]
+  );
+
   const backHref =
     user?.role === "SUPER_ADMIN"
       ? "/stations"
@@ -178,20 +184,21 @@ export function StationDetailView() {
     }
   };
 
-  const handleTrainDirectionChange = async (trainNo: string, dir: "UP" | "DOWN") => {
+  const persistTrainConfigUpdate = async (
+    trainNo: string,
+    optimisticStation: StationConfig,
+    patch: Partial<StationConfig>,
+    errorMessage: string
+  ) => {
     if (!station) return;
     const prevStation = station;
-    const nextDirections: Record<string, "UP" | "DOWN"> = {
-      ...(station.trainDirections || {}),
-      [trainNo]: dir,
-    };
-    setStation({ ...station, trainDirections: nextDirections });
+    setStation(optimisticStation);
     setSavingTrainNo(trainNo);
     setError(null);
     try {
       await stationsService.updateConfig({
         stationCode: station.stationCode,
-        trainDirections: nextDirections,
+        ...patch,
       });
       const fresh = await stationsService.getByCode(station.stationCode);
       setStation(fresh.station);
@@ -199,36 +206,52 @@ export function StationDetailView() {
       setInferredDirections(fresh.inferredDirections || {});
     } catch (err) {
       setStation(prevStation);
-      setError(err instanceof Error ? err.message : `Failed to update direction for ${trainNo}`);
+      setError(err instanceof Error ? err.message : errorMessage);
     } finally {
       setSavingTrainNo(null);
     }
   };
 
+  const handleTrainDirectionChange = async (trainNo: string, dir: "UP" | "DOWN") => {
+    if (!station) return;
+    const nextDirections: Record<string, "UP" | "DOWN"> = {
+      ...(station.trainDirections || {}),
+      [trainNo]: dir,
+    };
+    await persistTrainConfigUpdate(
+      trainNo,
+      { ...station, trainDirections: nextDirections },
+      { trainDirections: nextDirections },
+      `Failed to update direction for ${trainNo}`
+    );
+  };
+
   const handleTrainPlatformChange = async (trainNo: string, pfVal: string) => {
     if (!station) return;
-    const prevStation = station;
     const nextTrains = (station.stoppingTrains || []).map((st) =>
       st.trainNo === trainNo ? { ...st, defaultPlatform: pfVal } : st
     );
-    setStation({ ...station, stoppingTrains: nextTrains });
-    setSavingTrainNo(trainNo);
-    setError(null);
-    try {
-      await stationsService.updateConfig({
-        stationCode: station.stationCode,
-        stoppingTrains: nextTrains,
-      });
-      const fresh = await stationsService.getByCode(station.stationCode);
-      setStation(fresh.station);
-      setBoard(fresh.board);
-      setInferredDirections(fresh.inferredDirections || {});
-    } catch (err) {
-      setStation(prevStation);
-      setError(err instanceof Error ? err.message : `Failed to update platform for ${trainNo}`);
-    } finally {
-      setSavingTrainNo(null);
-    }
+    await persistTrainConfigUpdate(
+      trainNo,
+      { ...station, stoppingTrains: nextTrains },
+      { stoppingTrains: nextTrains },
+      `Failed to update platform for ${trainNo}`
+    );
+  };
+
+  const handleTrainCoachVisibilityChange = async (trainNo: string, showOnBoard: boolean) => {
+    if (!station || !isSuperAdmin) return;
+    const nextHidden = Array.from(
+      showOnBoard
+        ? Array.from(hiddenCoachTrainSet).filter((t) => t !== trainNo)
+        : new Set([...hiddenCoachTrainSet, trainNo])
+    );
+    await persistTrainConfigUpdate(
+      trainNo,
+      { ...station, hiddenCoachTrains: nextHidden },
+      { hiddenCoachTrains: nextHidden },
+      `Failed to update coach display setting for ${trainNo}`
+    );
   };
 
   const displayPath = station?.displayPath || `/display/${stationCode.toLowerCase()}`;
@@ -288,9 +311,9 @@ export function StationDetailView() {
   });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Top Action & Station Identity Card */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-2xs space-y-2.5">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3 min-w-0">
             <Link
@@ -373,7 +396,7 @@ export function StationDetailView() {
       )}
 
       {/* Station Summary Cards (Platforms opens editable modal; Boarding Zones removed) */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <KpiStatCard
           title="Platforms"
           value={station.platforms.length}
@@ -469,7 +492,7 @@ export function StationDetailView() {
         title="Stopping Trains Timetable"
         icon={TrainFront}
         headerAction={
-          <div className="relative w-56">
+          <div className="relative w-full sm:w-56">
             <Search className="size-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -490,15 +513,23 @@ export function StationDetailView() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/70 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Train No.</th>
-                  <th className="px-4 py-2.5">Train Name</th>
-                  <th className="px-4 py-2.5 text-center">Route</th>
-                  <th className="px-4 py-2.5 text-center">Arr / Dep</th>
-                  <th className="px-4 py-2.5 text-center">Days</th>
-                  <th className="px-4 py-2.5 text-center">Direction</th>
-                  <th className="px-4 py-2.5 text-right">Platform</th>
+                  <th className="pl-3 pr-2 py-2 whitespace-nowrap">Train No.</th>
+                  <th className="px-2 py-2 whitespace-nowrap">Train Name</th>
+                  <th className="px-2 py-2 text-center whitespace-nowrap">Route</th>
+                  <th className="px-2 py-2 text-center whitespace-nowrap">Arr / Dep</th>
+                  <th className="px-2 py-2 text-center whitespace-nowrap">Days</th>
+                  <th className="px-2 py-2 text-center whitespace-nowrap">Direction</th>
+                  <th className="px-2 py-2 text-center whitespace-nowrap">Platform</th>
+                  {isSuperAdmin && (
+                    <th
+                      title="Show or hide this train's coach guidance on the display board"
+                      className="pl-2 pr-3 py-2 text-center whitespace-nowrap"
+                    >
+                      Coach Board
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -507,6 +538,7 @@ export function StationDetailView() {
                   const autoDir = inferredDirections[tr.trainNo];
                   const dir = explicitDir || autoDir;
                   const isAutoDir = !explicitDir && Boolean(autoDir);
+                  const isCoachHidden = hiddenCoachTrainSet.has(tr.trainNo);
                   const isRowSaving = savingTrainNo === tr.trainNo;
                   const extraRailKitPf =
                     tr.defaultPlatform &&
@@ -515,21 +547,26 @@ export function StationDetailView() {
                       : null;
                   return (
                     <tr key={tr.trainNo} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-2.5 font-mono font-bold text-[#0A192F] whitespace-nowrap">
+                      <td className="pl-3 pr-2 py-2 font-mono font-bold text-[#0A192F] whitespace-nowrap">
                         {tr.trainNo}
                       </td>
-                      <td className="px-4 py-2.5 font-medium text-slate-900">
+                      <td
+                        title={tr.trainName}
+                        className="px-2 py-2 font-medium text-slate-900 max-w-[165px] xl:max-w-[230px] truncate"
+                      >
                         {tr.trainName}
                       </td>
-                      <td className="px-4 py-2.5 text-center text-slate-600 whitespace-nowrap">
+                      <td className="px-2 py-2 text-center text-slate-600 whitespace-nowrap">
                         {tr.source || "—"} → {tr.destination || "—"}
                       </td>
-                      <td className="px-4 py-2.5 text-center font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                      <td className="px-2 py-2 text-center font-mono text-slate-700 tabular-nums whitespace-nowrap">
                         {tr.arrival || "--:--"} / {tr.departure || "--:--"}
                       </td>
-                      <td className="px-4 py-2.5 text-center text-slate-600">{tr.runningDays || "Daily"}</td>
-                      <td className="px-4 py-2.5 text-center whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td className="px-2 py-2 text-center text-slate-600 whitespace-nowrap">
+                        {tr.runningDays || "Daily"}
+                      </td>
+                      <td className="px-2 py-2 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center">
                           <div
                             title={
                               isAutoDir
@@ -548,7 +585,7 @@ export function StationDetailView() {
                                   type="button"
                                   disabled={isRowSaving}
                                   onClick={() => void handleTrainDirectionChange(tr.trainNo, optionDir)}
-                                  className={`rounded px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                                  className={`rounded px-2 py-0.5 text-[10.5px] font-bold transition cursor-pointer disabled:opacity-50 ${
                                     selected
                                       ? isAutoDir
                                         ? optionDir === "UP"
@@ -565,24 +602,15 @@ export function StationDetailView() {
                               );
                             })}
                           </div>
-                          {isAutoDir ? (
-                            <span className="text-[10px] font-medium text-slate-500">
-                              Auto{tr.destination ? ` · → ${tr.destination}` : ""}
-                            </span>
-                          ) : dir && tr.destination ? (
-                            <span className="text-[10px] font-medium text-slate-400">
-                              → {tr.destination}
-                            </span>
-                          ) : null}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <td className="px-2 py-2 text-center whitespace-nowrap">
                         <select
                           aria-label={`Default platform for ${tr.trainNo}`}
                           disabled={isRowSaving}
                           value={tr.defaultPlatform || ""}
                           onChange={(e) => void handleTrainPlatformChange(tr.trainNo, e.target.value)}
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 outline-none focus:border-[#0A192F] focus:ring-2 focus:ring-[#0A192F]/15 cursor-pointer disabled:opacity-50"
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 outline-none focus:border-[#0A192F] focus:ring-2 focus:ring-[#0A192F]/15 cursor-pointer disabled:opacity-50"
                         >
                           <option value="">Auto (Live)</option>
                           {station.platforms.map((pf) => (
@@ -595,6 +623,27 @@ export function StationDetailView() {
                           )}
                         </select>
                       </td>
+                      {isSuperAdmin && (
+                        <td className="pl-2 pr-3 py-2 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={isRowSaving}
+                            title={
+                              isCoachHidden
+                                ? `Coach guidance hidden on display board for ${tr.trainNo}; click to show`
+                                : `Coach guidance visible on display board for ${tr.trainNo}; click to hide`
+                            }
+                            onClick={() => void handleTrainCoachVisibilityChange(tr.trainNo, isCoachHidden)}
+                            className={`inline-flex min-w-11 items-center justify-center rounded-full border px-2 py-0.5 text-[10.5px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                              isCoachHidden
+                                ? "border-slate-300 bg-slate-100 text-slate-500 hover:bg-slate-200"
+                                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            }`}
+                          >
+                            {isCoachHidden ? "OFF" : "ON"}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

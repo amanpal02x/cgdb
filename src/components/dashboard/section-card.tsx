@@ -29,8 +29,8 @@ export function SectionCard({
         className
       )}
     >
-      <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {Icon && (
             <Icon
               className={cn(
@@ -39,12 +39,12 @@ export function SectionCard({
               )}
             />
           )}
-          <CardTitle className="truncate text-sm font-semibold text-slate-900 sm:text-[15px]">
+          <CardTitle className="truncate text-sm font-semibold text-slate-900">
             {title}
           </CardTitle>
         </div>
         {headerAction && (
-          <div className="flex shrink-0 items-center">{headerAction}</div>
+          <div className="flex max-w-full shrink-0 items-center">{headerAction}</div>
         )}
       </CardHeader>
       <CardContent className={cn("p-5", contentClassName)}>

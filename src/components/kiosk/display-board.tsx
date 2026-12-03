@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { apiUrl } from "@/lib/legacy-api";
 import {
@@ -88,6 +88,9 @@ function shouldShowCoachGuidance(
   nowMs: number
 ): boolean {
   if (train.cancelled || train.stage === "CANCELLED") return false;
+  if (board?.hiddenCoachTrains?.some((no) => no.trim() === train.trainNo.trim())) {
+    return false;
+  }
   if (train.liveStatus === "DEPARTED" || train.stage === "DEPARTED") {
     return false;
   }
@@ -98,23 +101,40 @@ function shouldShowCoachGuidance(
   return liveEta <= GUIDANCE_WINDOW_MIN && liveEta >= -PAST_EXPECTED_GRACE_MIN;
 }
 
+function hasCoachGuidance(
+  train: TrainBoardItem,
+  coachZones?: { zoneNumber: number; coaches: MappedCoach[] }[]
+): boolean {
+  if (train.coachSource === "UNAVAILABLE" || train.direction === "UNKNOWN") {
+    return false;
+  }
+  const zones = coachZones ?? buildCoachZones(train);
+  return zones.length > 0;
+}
+
 function getEligibleGuidanceTrains(
   board: DisplayBoardState | null,
   boardReceivedAtMs: number,
   nowMs: number
 ): TrainBoardItem[] {
   if (!board) return [];
-  const merged: TrainBoardItem[] = [];
+  const withGuidance: TrainBoardItem[] = [];
+  const withoutGuidance: TrainBoardItem[] = [];
   const seen = new Set<string>();
   for (const train of [...board.priorityTrains, ...board.upcomingTrains]) {
     const key = train.trainNo.trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    if (shouldShowCoachGuidance(train, board, boardReceivedAtMs, nowMs)) {
-      merged.push(train);
+    if (!shouldShowCoachGuidance(train, board, boardReceivedAtMs, nowMs)) {
+      continue;
+    }
+    if (hasCoachGuidance(train)) {
+      withGuidance.push(train);
+    } else {
+      withoutGuidance.push(train);
     }
   }
-  return merged;
+  return [...withGuidance, ...withoutGuidance];
 }
 
 function isEngineCoach(coach: MappedCoach): boolean {
@@ -353,35 +373,35 @@ function TrainGuidanceCard({
   const isMulti = multiTrainCount >= 2;
 
   const arrowSign = (
-    <div className="shrink-0 w-[clamp(6.25rem,10vw,10rem)] rounded-xl border border-[#0B2A5B]/25 bg-gradient-to-b from-slate-50 to-slate-100/90 px-2 py-1 flex flex-col items-center justify-center text-center gap-0.5 shadow-sm">
+    <div className="shrink-0 w-[clamp(4.4rem,min(10vw,13vh),10rem)] rounded-xl border border-[#0B2A5B]/25 bg-gradient-to-b from-slate-50 to-slate-100/90 px-[clamp(0.25rem,0.6vw,0.5rem)] py-1 flex flex-col items-center justify-center text-center gap-0.5 shadow-sm">
       <DirectionArrowIcon
         direction={isDown ? "right" : "left"}
-        className="w-[clamp(1.75rem,2.8vw,2.6rem)] h-[clamp(0.95rem,1.8vh,1.4rem)] text-[#0B2A5B] shrink-0"
+        className="w-[clamp(1.35rem,min(2.6vw,3.4vh),2.6rem)] h-[clamp(0.8rem,min(1.4vw,1.8vh),1.4rem)] text-[#0B2A5B] shrink-0"
       />
-      <span className="text-[clamp(0.68rem,1.25vh,0.9rem)] font-extrabold tracking-wide uppercase text-[#0B2A5B] leading-[1.4] py-0.5 truncate max-w-full">
+      <span className="text-[clamp(0.58rem,min(1vw,1.25vh),0.9rem)] font-extrabold tracking-wide uppercase text-[#0B2A5B] leading-[1.35] py-0.5 truncate max-w-full">
         {arrowLabel}
       </span>
     </div>
   );
 
   const stripHeightClass = isDense
-    ? "h-[clamp(3.7rem,7.8vh,4.75rem)]"
+    ? "h-[clamp(3.15rem,min(8.5vw,7.4vh),4.6rem)]"
     : isMulti
-      ? "h-[clamp(4.15rem,8.8vh,5.35rem)]"
-      : "h-[clamp(4.6rem,10.2vh,6.1rem)]";
+      ? "h-[clamp(3.4rem,min(9.5vw,8.4vh),5.1rem)]"
+      : "h-[clamp(3.8rem,min(11vw,9.8vh),5.9rem)]";
 
   const headerSizeClass = isDense
-    ? "text-[clamp(1rem,2.1vh,1.45rem)]"
+    ? "text-[clamp(0.82rem,min(1.5vw,2vh),1.45rem)]"
     : isMulti
-      ? "text-[clamp(1.15rem,2.4vh,1.75rem)]"
-      : "text-[clamp(1.35rem,3vh,2.25rem)]";
+      ? "text-[clamp(0.88rem,min(1.75vw,2.25vh),1.7rem)]"
+      : "text-[clamp(0.95rem,min(2.1vw,2.8vh),2.2rem)]";
 
   return (
-    <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm px-[clamp(0.75rem,1.5vw,1.5rem)] py-[clamp(0.45rem,0.9vh,0.85rem)] flex flex-col gap-[clamp(0.35rem,0.75vh,0.6rem)]">
+    <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm px-[clamp(0.65rem,1.4vw,1.5rem)] py-[clamp(0.4rem,0.85vh,0.8rem)] flex flex-col gap-[clamp(0.3rem,0.65vh,0.55rem)]">
       {/* Train Summary Header: Train No (Left), Details (Center), Platform (Right) */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-[clamp(0.5rem,1.4vw,1rem)] gap-y-1">
         <span
-          className={`shrink-0 inline-flex items-center gap-2 font-black tracking-wide leading-[1.35] py-0.5 ${headerSizeClass}`}
+          className={`shrink-0 inline-flex items-center gap-[clamp(0.25rem,0.6vw,0.5rem)] font-black tracking-wide leading-[1.3] py-0.5 ${headerSizeClass}`}
         >
           <span className="text-black">
             {lang === "HI" ? "गाड़ी सं." : "TRAIN NO."}
@@ -392,16 +412,16 @@ function TrainGuidanceCard({
         </span>
 
         <p
-          className={`flex-1 min-w-0 flex items-center justify-center gap-2 text-center font-black text-black leading-[1.45] ${headerSizeClass}`}
+          className={`min-w-[min(14rem,100%)] flex-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-center font-black text-black leading-[1.35] ${headerSizeClass}`}
         >
-          <span className="truncate py-1">
+          <span className="truncate py-0.5 max-w-full">
             {lang === "HI"
               ? `${getHindiTrainName(train)} · अपेक्षित ${train.expectedArrival}`
               : `${train.trainName} · Expected ${train.expectedArrival}`}
           </span>
           {train.liveStatus === "ARRIVED" && (
             <span
-              className={`shrink-0 inline-block rounded-lg border px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] font-bold leading-tight ${
+              className={`shrink-0 whitespace-nowrap inline-block rounded-lg border px-2.5 py-0.5 text-[clamp(0.68rem,min(1.2vw,1.5vh),1.05rem)] font-bold leading-tight ${
                 train.delayMinutes > 0
                   ? "bg-red-100 border-red-300 text-red-700"
                   : "bg-emerald-100 border-emerald-300 text-emerald-800"
@@ -411,28 +431,26 @@ function TrainGuidanceCard({
             </span>
           )}
           {train.delayMinutes > 0 && (
-            <span className="shrink-0 inline-block rounded-lg bg-red-100 border border-red-300 px-2.5 py-0.5 text-[clamp(0.75rem,1.5vh,1.05rem)] text-red-700 font-bold leading-tight">
+            <span className="shrink-0 whitespace-nowrap inline-block rounded-lg bg-red-100 border border-red-300 px-2.5 py-0.5 text-[clamp(0.68rem,min(1.2vw,1.5vh),1.05rem)] text-red-700 font-bold leading-tight">
               {formatDelayedText(train.delayMinutes, lang)}
             </span>
           )}
         </p>
 
         <span
-          className={`shrink-0 inline-flex items-center gap-2 text-right font-black text-black tracking-wide leading-[1.35] py-0.5 ${headerSizeClass}`}
+          className={`shrink-0 inline-flex items-center gap-[clamp(0.25rem,0.6vw,0.5rem)] text-right font-black text-black tracking-wide leading-[1.3] py-0.5 ${headerSizeClass}`}
         >
           <span>{lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}</span>
-          <span className="inline-flex items-center justify-center font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] px-3 py-1 leading-[1.2]">
+          <span className="inline-flex items-center justify-center font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] px-[clamp(0.45rem,0.8vw,0.75rem)] py-[clamp(0.15rem,0.3vh,0.25rem)] leading-[1.2]">
             {train.platform.padStart(2, "0")}
           </span>
         </span>
       </div>
 
       {/* Sleek Horizontal Rectangular Direction Arrow + Zones Strip */}
-      {train.coachSource === "UNAVAILABLE" ||
-      train.direction === "UNKNOWN" ||
-      coachZones.length === 0 ? (
+      {!hasCoachGuidance(train, coachZones) ? (
         <div
-          className={`${stripHeightClass} rounded-xl bg-slate-50 border border-slate-200 px-4 flex items-center justify-center text-center text-slate-700 font-semibold text-[clamp(0.85rem,1.65vh,1.15rem)]`}
+          className={`${stripHeightClass} rounded-xl bg-slate-50 border border-slate-200 px-[clamp(0.65rem,1.4vw,1.25rem)] flex items-center justify-center text-center text-slate-700 font-semibold text-[clamp(0.75rem,min(1.4vw,1.65vh),1.15rem)]`}
         >
           {train.direction === "UNKNOWN"
             ? lang === "HI"
@@ -553,7 +571,18 @@ export function DisplayBoard({
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [notFoundError, setNotFoundError] = useState<string | null>(initialError);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [lang, setLang] = useState<Lang>("EN");
+  const [cycleStep, setCycleStep] = useState(0);
+  const [tableLayout, setTableLayout] = useState<{
+    rowsPerPage: number;
+    rowHeightPx: number | null;
+  }>({ rowsPerPage: 5, rowHeightPx: null });
+  const rowsPerPage = tableLayout.rowsPerPage;
+  const rowHeightPx = tableLayout.rowHeightPx;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const tableSectionRef = useRef<HTMLElement>(null);
+  const tableHeadRef = useRef<HTMLTableSectionElement>(null);
+  const guidanceSectionRef = useRef<HTMLElement>(null);
+  const lang: Lang = cycleStep % 2 === 0 ? "EN" : "HI";
   const board = boardSync?.board ?? null;
   const boardReceivedAtMs = boardSync?.receivedAtMs ?? 0;
   const effectiveNowMs = nowMs ?? boardReceivedAtMs;
@@ -609,7 +638,7 @@ export function DisplayBoard({
       if (e.key === "f" || e.key === "F") {
         void toggleFullscreen();
       } else if (e.key === "l" || e.key === "L") {
-        setLang((prev) => (prev === "EN" ? "HI" : "EN"));
+        setCycleStep((prev) => prev ^ 1);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -741,14 +770,6 @@ export function DisplayBoard({
     }
   }, [stationCodeValue, stationNameValue, stationCode]);
 
-  const langIntervalSec = Math.max(3, board?.languageIntervalSeconds ?? 8);
-  useEffect(() => {
-    const id = setInterval(() => {
-      setLang((prev) => (prev === "EN" ? "HI" : "EN"));
-    }, langIntervalSec * 1000);
-    return () => clearInterval(id);
-  }, [langIntervalSec]);
-
   const coachGuidanceEnabled = board?.coachGuidanceEnabled !== false;
   const allPriorityTrains = coachGuidanceEnabled
     ? getEligibleGuidanceTrains(board, boardReceivedAtMs, effectiveNowMs)
@@ -774,8 +795,65 @@ export function DisplayBoard({
   );
   const hasPriorityTrains = visiblePriorityTrains.length > 0;
   const isMultiPriority = visiblePriorityTrains.length >= 2;
-  const visibleTrains =
-    board?.upcomingTrains.slice(0, isMultiPriority ? 4 : 5) ?? [];
+
+  useEffect(() => {
+    const computeRowsPerPage = () => {
+      const rootH = rootRef.current?.clientHeight || window.innerHeight || 900;
+      const theadH = tableHeadRef.current?.getBoundingClientRect().height || 48;
+      const sectionH = tableSectionRef.current?.clientHeight;
+
+      if (sectionH && sectionH > theadH) {
+        const bodyAvail = Math.max(40, sectionH - theadH - 2);
+        const targetRowH = isMultiPriority
+          ? Math.max(38, Math.min(54, Math.round(rootH * 0.05)))
+          : hasPriorityTrains
+            ? Math.max(44, Math.min(60, Math.round(rootH * 0.056)))
+            : Math.max(52, Math.min(76, Math.round(rootH * 0.068)));
+        const nextRows = Math.max(1, Math.floor(bodyAvail / targetRowH));
+        const nextRowPx = Math.max(36, Math.floor(bodyAvail / nextRows));
+        setTableLayout((prev) =>
+          prev.rowsPerPage === nextRows && prev.rowHeightPx === nextRowPx
+            ? prev
+            : { rowsPerPage: nextRows, rowHeightPx: nextRowPx }
+        );
+      }
+    };
+
+    computeRowsPerPage();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => computeRowsPerPage())
+        : null;
+    if (ro) {
+      if (rootRef.current) ro.observe(rootRef.current);
+      if (tableSectionRef.current) ro.observe(tableSectionRef.current);
+      if (tableHeadRef.current) ro.observe(tableHeadRef.current);
+      if (guidanceSectionRef.current) ro.observe(guidanceSectionRef.current);
+    }
+    window.addEventListener("resize", computeRowsPerPage);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", computeRowsPerPage);
+    };
+  }, [hasPriorityTrains, isMultiPriority]);
+
+  const allUpcomingTrains = board?.upcomingTrains ?? [];
+  const listPageCount = Math.max(1, Math.ceil(allUpcomingTrains.length / rowsPerPage));
+  const langIntervalSec = Math.max(3, board?.languageIntervalSeconds ?? 8);
+  const totalCycleSteps = listPageCount * 2;
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setCycleStep((prev) => (prev + 1) % totalCycleSteps);
+    }, langIntervalSec * 1000);
+    return () => clearInterval(id);
+  }, [langIntervalSec, totalCycleSteps]);
+
+  const currentListPage = Math.floor(cycleStep / 2) % listPageCount;
+  const visibleTrains = allUpcomingTrains.slice(
+    currentListPage * rowsPerPage,
+    (currentListPage + 1) * rowsPerPage
+  );
 
   const stationLabel = board?.station
     ? lang === "HI"
@@ -824,17 +902,18 @@ export function DisplayBoard({
 
   return (
     <div
+      ref={rootRef}
       onDoubleClick={toggleFullscreen}
-      className="relative h-dvh w-screen overflow-hidden bg-[#F4F6F9] text-slate-900 flex flex-col px-[clamp(1.25rem,4vw,5rem)] py-[clamp(0.75rem,2vh,1.5rem)] gap-[clamp(0.6rem,1.5vh,1.25rem)] select-none"
+      className="relative h-dvh w-screen overflow-hidden bg-[#F4F6F9] text-slate-900 flex flex-col px-[clamp(0.75rem,3vw,4.5rem)] py-[clamp(0.6rem,1.8vh,1.4rem)] gap-[clamp(0.5rem,1.4vh,1.15rem)] select-none"
     >
       {/* 1. OFFICIAL DASHBOARD-THEMED HEADER (AUTO-ALTERNATING EN / HI) */}
-      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-6 py-[clamp(0.75rem,1.8vh,1.25rem)] text-center shadow-sm border border-[#1a3357]">
-        <h1 className="text-[clamp(1.35rem,3vh,2.35rem)] font-bold tracking-wide text-white leading-[1.35]">
+      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-[clamp(0.75rem,2vw,1.75rem)] py-[clamp(0.65rem,1.6vh,1.2rem)] text-center shadow-sm border border-[#1a3357]">
+        <h1 className="text-[clamp(1.05rem,min(2.6vw,3vh),2.35rem)] font-bold tracking-wide text-white leading-[1.35]">
           {lang === "HI"
             ? "यात्री सूचना एवं कोच मार्गदर्शन"
             : "PASSENGER INFORMATION & COACH GUIDANCE"}
         </h1>
-        <div className="mt-1 flex items-center justify-center gap-2.5 text-[clamp(0.85rem,1.65vh,1.15rem)] tracking-[0.12em] uppercase leading-[1.4]">
+        <div className="mt-1 flex items-center justify-center gap-2 text-[clamp(0.72rem,min(1.4vw,1.65vh),1.15rem)] tracking-[0.1em] uppercase leading-[1.4]">
           <span className="font-bold text-sky-300">{stationLabel}</span>
           <span className="text-slate-500">·</span>
           <span className="font-medium text-slate-200">
@@ -847,33 +926,24 @@ export function DisplayBoard({
 
       {/* 2. CLEAN 4-COLUMN UPCOMING TRAINS TABLE */}
       <section
-        className={
-          hasPriorityTrains
-            ? "shrink-0 transition-all duration-300"
-            : "flex-1 min-h-0 flex flex-col transition-all duration-300"
-        }
+        ref={tableSectionRef}
+        className="flex-1 min-h-0 flex flex-col transition-all duration-300"
       >
         <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
-          <table
-            className={
-              hasPriorityTrains
-                ? "w-full border-collapse text-left"
-                : "w-full h-full border-collapse text-left"
-            }
-          >
-            <thead>
+          <table className="w-full table-fixed border-collapse text-left">
+            <thead ref={tableHeadRef}>
               <tr
-                className={`bg-slate-100 border-b-2 border-slate-300 text-black font-bold tracking-wider uppercase leading-[1.45] ${
+                className={`bg-slate-100 border-b-2 border-slate-300 text-black font-bold tracking-wider uppercase leading-[1.35] ${
                   hasPriorityTrains
-                    ? "text-[clamp(0.8rem,1.55vh,1.08rem)]"
-                    : "text-[clamp(1rem,2.2vh,1.5rem)]"
+                    ? "text-[clamp(0.68rem,min(1.25vw,1.55vh),1.05rem)]"
+                    : "text-[clamp(0.75rem,min(1.5vw,2vh),1.35rem)]"
                 }`}
               >
                 <th
                   className={
                     hasPriorityTrains
-                      ? "py-2 px-5 font-bold w-[44%]"
-                      : "py-4 px-6 font-bold w-[44%]"
+                      ? "py-[clamp(0.4rem,0.8vh,0.65rem)] px-[clamp(0.6rem,1.4vw,1.4rem)] font-bold w-[41%]"
+                      : "py-[clamp(0.6rem,1.3vh,1rem)] px-[clamp(0.75rem,1.6vw,1.6rem)] font-bold w-[41%]"
                   }
                 >
                   {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
@@ -881,8 +951,8 @@ export function DisplayBoard({
                 <th
                   className={
                     hasPriorityTrains
-                      ? "py-2 px-4 font-bold w-[18%]"
-                      : "py-4 px-4 font-bold w-[18%]"
+                      ? "py-[clamp(0.4rem,0.8vh,0.65rem)] px-[clamp(0.4rem,1vw,1rem)] font-bold w-[17%]"
+                      : "py-[clamp(0.6rem,1.3vh,1rem)] px-[clamp(0.45rem,1.1vw,1.15rem)] font-bold w-[17%]"
                   }
                 >
                   {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
@@ -890,8 +960,8 @@ export function DisplayBoard({
                 <th
                   className={
                     hasPriorityTrains
-                      ? "py-2 px-4 font-bold text-center w-[14%]"
-                      : "py-4 px-4 font-bold text-center w-[14%]"
+                      ? "py-[clamp(0.4rem,0.8vh,0.65rem)] px-[clamp(0.35rem,0.9vw,0.9rem)] font-bold text-center w-[13%]"
+                      : "py-[clamp(0.6rem,1.3vh,1rem)] px-[clamp(0.4rem,1vw,1rem)] font-bold text-center w-[13%]"
                   }
                 >
                   {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
@@ -899,8 +969,8 @@ export function DisplayBoard({
                 <th
                   className={
                     hasPriorityTrains
-                      ? "py-2 px-5 font-bold text-right w-[24%]"
-                      : "py-4 px-6 font-bold text-right w-[24%]"
+                      ? "py-[clamp(0.4rem,0.8vh,0.65rem)] px-[clamp(0.6rem,1.4vw,1.4rem)] font-bold text-right w-[29%]"
+                      : "py-[clamp(0.6rem,1.3vh,1rem)] px-[clamp(0.75rem,1.6vw,1.6rem)] font-bold text-right w-[29%]"
                   }
                 >
                   {lang === "HI" ? "स्थिति" : "STATUS"}
@@ -915,7 +985,7 @@ export function DisplayBoard({
                     className={`text-center text-slate-600 font-medium ${
                       hasPriorityTrains
                         ? "py-4 text-base"
-                        : "py-14 text-[clamp(1.1rem,2.3vh,1.55rem)]"
+                        : "py-14 text-[clamp(1rem,min(2vw,2.3vh),1.55rem)]"
                     }`}
                   >
                     {!board
@@ -933,40 +1003,46 @@ export function DisplayBoard({
                 visibleTrains.map((tr) => {
                   const statusBadge = formatStatusLabel(tr, lang);
                   const rowPad = isMultiPriority
-                    ? "py-[clamp(0.25rem,0.55vh,0.45rem)]"
+                    ? "py-[clamp(0.24rem,0.5vh,0.42rem)]"
                     : hasPriorityTrains
-                      ? "py-[clamp(0.35rem,0.8vh,0.6rem)]"
-                      : "py-[clamp(0.75rem,2vh,1.35rem)]";
+                      ? "py-[clamp(0.3rem,0.7vh,0.55rem)]"
+                      : "py-[clamp(0.5rem,1.15vh,0.95rem)]";
+                  const cellTextClass = isMultiPriority
+                    ? "text-[clamp(0.85rem,min(1.45vw,1.9vh),1.35rem)]"
+                    : hasPriorityTrains
+                      ? "text-[clamp(0.9rem,min(1.65vw,2.1vh),1.48rem)]"
+                      : "text-[clamp(0.95rem,min(1.9vw,2.6vh),1.95rem)]";
+                  const pfTextClass = isMultiPriority
+                    ? "px-[clamp(0.45rem,0.8vw,0.75rem)] py-0.5 text-[clamp(0.82rem,min(1.35vw,1.8vh),1.3rem)]"
+                    : hasPriorityTrains
+                      ? "px-[clamp(0.55rem,0.9vw,0.85rem)] py-[clamp(0.15rem,0.35vh,0.3rem)] text-[clamp(0.88rem,min(1.5vw,2vh),1.45rem)]"
+                      : "px-[clamp(0.65rem,1.1vw,1.1rem)] py-[clamp(0.2rem,0.45vh,0.4rem)] text-[clamp(0.92rem,min(1.75vw,2.45vh),1.85rem)]";
+                  const statusClass = isMultiPriority
+                    ? "px-[clamp(0.45rem,0.8vw,0.85rem)] py-[clamp(0.15rem,0.35vh,0.3rem)] text-[clamp(0.65rem,min(1.05vw,1.55vh),1.1rem)]"
+                    : hasPriorityTrains
+                      ? "px-[clamp(0.55rem,0.95vw,0.95rem)] py-[clamp(0.2rem,0.45vh,0.38rem)] text-[clamp(0.7rem,min(1.15vw,1.75vh),1.25rem)]"
+                      : "px-[clamp(0.65rem,1.1vw,1.15rem)] py-[clamp(0.25rem,0.6vh,0.5rem)] text-[clamp(0.72rem,min(1.25vw,2.1vh),1.55rem)]";
                   return (
                     <tr
                       key={tr.trainNo}
+                      style={
+                        rowHeightPx
+                          ? { height: `${rowHeightPx}px` }
+                          : undefined
+                      }
                       className="bg-white even:bg-slate-50/75"
                     >
                       <td
-                        className={`${rowPad} ${
-                          hasPriorityTrains ? "px-5" : "px-6"
-                        }`}
+                        className={`${rowPad} px-[clamp(0.6rem,1.5vw,1.6rem)]`}
                       >
-                        <div className="flex items-center gap-4 min-w-0">
+                        <div className="flex items-center gap-[clamp(0.45rem,1vw,1rem)] min-w-0">
                           <span
-                            className={`font-mono font-extrabold text-[#0B2A5B] tabular-nums leading-[1.35] shrink-0 ${
-                              isMultiPriority
-                                ? "text-[clamp(1rem,2vh,1.4rem)]"
-                                : hasPriorityTrains
-                                  ? "text-[clamp(1.1rem,2.2vh,1.55rem)]"
-                                  : "text-[clamp(1.4rem,3.3vh,2.35rem)]"
-                            }`}
+                            className={`font-mono font-extrabold text-[#0B2A5B] tabular-nums leading-[1.3] shrink-0 ${cellTextClass}`}
                           >
                             {tr.trainNo}
                           </span>
                           <span
-                            className={`truncate font-semibold text-black leading-[1.4] py-0.5 ${
-                              isMultiPriority
-                                ? "text-[clamp(0.95rem,1.85vh,1.3rem)]"
-                                : hasPriorityTrains
-                                  ? "text-[clamp(1.05rem,2.05vh,1.45rem)]"
-                                  : "text-[clamp(1.35rem,3.1vh,2.2rem)]"
-                            }`}
+                            className={`truncate font-semibold text-black leading-[1.35] py-0.5 ${cellTextClass}`}
                           >
                             {lang === "HI"
                               ? getHindiTrainName(tr)
@@ -975,50 +1051,29 @@ export function DisplayBoard({
                         </div>
                       </td>
                       <td
-                        className={`font-mono font-bold text-black tabular-nums leading-[1.35] ${rowPad} px-4 ${
-                          isMultiPriority
-                            ? "text-[clamp(0.95rem,1.85vh,1.3rem)]"
-                            : hasPriorityTrains
-                              ? "text-[clamp(1.05rem,2.05vh,1.45rem)]"
-                              : "text-[clamp(1.35rem,3.1vh,2.2rem)]"
-                        }`}
+                        className={`font-mono font-bold text-black tabular-nums leading-[1.3] ${rowPad} px-[clamp(0.4rem,1vw,1.15rem)] whitespace-nowrap ${cellTextClass}`}
                       >
                         {tr.cancelled
                           ? tr.scheduledArrival
                           : tr.expectedArrival}
                       </td>
-                      <td className={`text-center leading-[1.35] ${rowPad} px-4`}>
+                      <td className={`text-center leading-[1.3] ${rowPad} px-[clamp(0.35rem,0.9vw,1rem)]`}>
                         <span
-                          className={`inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] leading-[1.2] ${
-                            isMultiPriority
-                              ? "px-2.5 py-0.5 text-[clamp(0.95rem,1.85vh,1.3rem)]"
-                              : hasPriorityTrains
-                                ? "px-3 py-1 text-[clamp(1.05rem,2.05vh,1.45rem)]"
-                                : "px-4 py-1.5 text-[clamp(1.35rem,3.1vh,2.2rem)]"
-                          }`}
+                          className={`inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] leading-[1.2] ${pfTextClass}`}
                         >
                           {tr.platform.padStart(2, "0")}
                         </span>
                       </td>
                       <td
-                        className={`text-right leading-[1.35] ${rowPad} ${
-                          hasPriorityTrains ? "px-5" : "px-6"
-                        }`}
+                        className={`text-right leading-[1.3] ${rowPad} px-[clamp(0.6rem,1.5vw,1.6rem)]`}
                       >
                         <span
-                          className={`inline-flex items-center justify-center rounded-xl px-3.5 leading-[1.3] ${
-                            isMultiPriority
-                              ? "py-1 text-[clamp(0.85rem,1.65vh,1.15rem)]"
-                              : hasPriorityTrains
-                                ? "py-1.5 text-[clamp(0.95rem,1.85vh,1.3rem)]"
-                                : "px-4 py-2 text-[clamp(1.25rem,2.9vh,2rem)]"
-                          } ${statusBadge.toneClass}`}
+                          className={`inline-flex items-center justify-center whitespace-nowrap max-w-full rounded-xl leading-[1.25] ${statusClass} ${statusBadge.toneClass}`}
                         >
-                          {statusBadge.text}
+                          <span>{statusBadge.text}</span>
                           {statusBadge.showExtraDelay && (
                             <span className="font-bold">
-                              {" "}
-                              · {formatDelayedText(tr.delayMinutes, lang)}
+                              {`\u00A0· ${formatDelayedText(tr.delayMinutes, lang)}`}
                             </span>
                           )}
                         </span>
@@ -1034,7 +1089,10 @@ export function DisplayBoard({
 
       {/* 3. PRIORITY TRAINS — SLEEK RECTANGULAR ENGINE & 4-COACH ZONE STRIPS */}
       {hasPriorityTrains && (
-        <section className="flex-1 min-h-0 flex flex-col justify-center gap-[clamp(0.45rem,1vh,0.85rem)]">
+        <section
+          ref={guidanceSectionRef}
+          className="shrink-0 flex flex-col gap-[clamp(0.4rem,0.9vh,0.75rem)]"
+        >
           {visiblePriorityTrains.map((train) => (
             <TrainGuidanceCard
               key={`${train.trainNo}-${train.platform}`}

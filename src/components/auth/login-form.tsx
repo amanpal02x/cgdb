@@ -41,7 +41,7 @@ export function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#0A192F] via-[#081625] to-[#050E18] flex items-center justify-center px-4 py-8">
+    <div className="cg-fluid-ui min-h-dvh bg-gradient-to-b from-[#0A192F] via-[#081625] to-[#050E18] flex items-center justify-center p-5">
       <div className="w-full max-w-md rounded-2xl border border-slate-700/60 bg-white p-7 shadow-2xl">
         <div className="flex items-center gap-3 mb-6">
           <div className="flex size-11 items-center justify-center rounded-xl bg-[#0A192F] text-[#FACC15]">

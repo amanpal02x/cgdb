@@ -260,9 +260,9 @@ export function SimulatorConsole() {
   const previewTrains = board?.upcomingTrains || [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Station Target & Actions Strip */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-2xs">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
@@ -337,7 +337,7 @@ export function SimulatorConsole() {
       )}
 
       {/* Dummy Train & Test Clock Controls */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <SectionCard
             title="Inject Dummy Train"
@@ -368,7 +368,7 @@ export function SimulatorConsole() {
                 e.preventDefault();
                 void applyDummyTrain();
               }}
-              className="p-4 space-y-4"
+              className="space-y-4"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                 <div className="sm:col-span-2">
@@ -588,7 +588,7 @@ export function SimulatorConsole() {
         {/* Simulated IST Clock Override */}
         <div className="lg:col-span-4">
           <SectionCard title="Test Clock Override" icon={Clock}>
-            <div className="p-4 space-y-3">
+            <div className="space-y-3">
               <p className="text-xs text-slate-500">
                 Override the station display&apos;s IST clock to preview upcoming train windows.
               </p>

@@ -53,7 +53,7 @@ function ShellBody({ children }: { children: React.ReactNode }) {
   return (
     <TooltipProvider delay={150}>
       <DashboardStateProvider user={profile}>
-        <SidebarProvider defaultOpen={true}>
+        <SidebarProvider defaultOpen={true} className="cg-fluid-ui">
           <AppSidebar
             categories={categories}
             role={profile.role}
@@ -62,8 +62,8 @@ function ShellBody({ children }: { children: React.ReactNode }) {
           />
           <SidebarInset className="min-w-0 bg-background">
             <TopHeader />
-            <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6">
-              <div className="mx-auto w-full max-w-[1600px]">{children}</div>
+            <main className="flex-1 min-w-0 p-5">
+              <div className="w-full">{children}</div>
             </main>
           </SidebarInset>
         </SidebarProvider>
