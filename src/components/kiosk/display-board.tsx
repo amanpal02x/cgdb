@@ -749,11 +749,10 @@ export function DisplayBoard({
     return () => clearInterval(id);
   }, [langIntervalSec]);
 
-  const allPriorityTrains = getEligibleGuidanceTrains(
-    board,
-    boardReceivedAtMs,
-    effectiveNowMs
-  );
+  const coachGuidanceEnabled = board?.coachGuidanceEnabled !== false;
+  const allPriorityTrains = coachGuidanceEnabled
+    ? getEligibleGuidanceTrains(board, boardReceivedAtMs, effectiveNowMs)
+    : [];
   const priorityPageCount = Math.max(
     1,
     Math.ceil(allPriorityTrains.length / MAX_VISIBLE_PRIORITY_TRAINS)

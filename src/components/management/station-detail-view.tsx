@@ -533,8 +533,10 @@ export function StationDetailView() {
                           <div
                             title={
                               isAutoDir
-                                ? "Auto-detected from RailKit; click UP or DOWN to lock override"
-                                : undefined
+                                ? `Auto-detected from train movement${tr.destination ? ` (moving toward ${tr.destination})` : ""}; click UP or DOWN to lock override`
+                                : dir
+                                  ? `Moving toward ${tr.destination || (dir === "UP" ? station.upTowardsLabel : station.downTowardsLabel)} (${dir})`
+                                  : "Direction unverified from RailKit — select UP or DOWN manually"
                             }
                             className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5"
                           >
@@ -563,9 +565,15 @@ export function StationDetailView() {
                               );
                             })}
                           </div>
-                          {isAutoDir && (
-                            <span className="text-[10px] font-medium text-slate-400">Auto</span>
-                          )}
+                          {isAutoDir ? (
+                            <span className="text-[10px] font-medium text-slate-500">
+                              Auto{tr.destination ? ` · → ${tr.destination}` : ""}
+                            </span>
+                          ) : dir && tr.destination ? (
+                            <span className="text-[10px] font-medium text-slate-400">
+                              → {tr.destination}
+                            </span>
+                          ) : null}
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">

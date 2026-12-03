@@ -62,6 +62,7 @@ export interface StationConfig {
   displayToken?: string;
   displayPath?: string;
   displayEnabled?: boolean;
+  coachGuidanceEnabled?: boolean;
   upTowardsLabel: string;
   downTowardsLabel: string;
   upNeighborCodes: string[];
@@ -172,6 +173,7 @@ export interface DisplayBoardState {
   };
   mode: "LIVE" | "SIMULATED";
   displayEnabled?: boolean;
+  coachGuidanceEnabled?: boolean;
   windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";
   rotationSeconds: number;
   languageIntervalSeconds: number;

@@ -182,6 +182,13 @@ export const stationsService = {
     });
     return parseJson<{ station: StationConfig; displayEnabled: boolean }>(res);
   },
+  async setCoachGuidance(code: string, enabled: boolean) {
+    const res = await authFetch(`/api/stations/${encodeURIComponent(code)}/coach-guidance`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+    return parseJson<{ station: StationConfig; coachGuidanceEnabled: boolean }>(res);
+  },
   async updateConfig(patch: Partial<StationConfig> & { stationCode: string }) {
     const res = await authFetch("/api/config", {
       method: "PUT",
