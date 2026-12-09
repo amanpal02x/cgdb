@@ -1,4 +1,31 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { DisplayBoardState } from "@/types/legacy-board";
+
+const globalForBuild = globalThis as typeof globalThis & {
+  __cgClientBuildId?: string;
+};
+
+export function getClientBuildId(): string {
+  if (globalForBuild.__cgClientBuildId) {
+    return globalForBuild.__cgClientBuildId;
+  }
+  try {
+    const buildIdPath = path.join(process.cwd(), ".next", "BUILD_ID");
+    if (fs.existsSync(buildIdPath)) {
+      const id = fs.readFileSync(buildIdPath, "utf8").trim();
+      if (id) {
+        globalForBuild.__cgClientBuildId = id;
+        return id;
+      }
+    }
+  } catch {
+    // Ignore filesystem errors and fall back to runtime token (e.g. next dev)
+  }
+  const fallback = `runtime-${Date.now().toString(36)}`;
+  globalForBuild.__cgClientBuildId = fallback;
+  return fallback;
+}
 
 function getServerApiBase(): string {
   const raw =

@@ -548,15 +548,18 @@ export function DisplayBoard({
   displayKey: displayKeyProp = "",
   initialBoard = null,
   initialError = null,
+  initialBuildId,
 }: {
   stationCode?: string;
   displayKey?: string;
   initialBoard?: DisplayBoardState | null;
   initialError?: string | null;
+  initialBuildId?: string;
 }) {
   const routeParams = useParams<{ stationCode?: string }>();
   const displayKey = displayKeyProp.trim();
   const stationCode = stationCodeProp ?? routeParams?.stationCode;
+  const baselineBuildIdRef = useRef<string | null>(initialBuildId?.trim() || null);
   const [boardSync, setBoardSync] = useState<{
     board: DisplayBoardState;
     receivedAtMs: number;
@@ -756,6 +759,59 @@ export function DisplayBoard({
       es.close();
     };
   }, [stationCode, displayKey, initialBoard]);
+
+  // Auto-reload unattended kiosk displays when a new frontend build is deployed
+  useEffect(() => {
+    let cancelled = false;
+    let reloading = false;
+
+    const checkClientVersion = async () => {
+      if (cancelled || reloading) return;
+      try {
+        const res = await fetch(`/board-version?t=${Date.now()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        const nextId = typeof data?.buildId === "string" ? data.buildId.trim() : "";
+        if (!nextId) return;
+
+        if (!baselineBuildIdRef.current) {
+          baselineBuildIdRef.current = nextId;
+          return;
+        }
+        if (nextId !== baselineBuildIdRef.current) {
+          reloading = true;
+          window.location.reload();
+        }
+      } catch {
+        // Ignore transient network errors during container restart
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void checkClientVersion();
+    }, 60_000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void checkClientVersion();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
+    if (!baselineBuildIdRef.current) {
+      void checkClientVersion();
+    }
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, []);
 
   const stationCodeValue = board?.station?.code;
   const stationNameValue = board?.station?.name;

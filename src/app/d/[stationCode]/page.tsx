@@ -1,5 +1,5 @@
 import { DisplayBoard } from "@/components/kiosk/display-board";
-import { fetchInitialBoardForSsr } from "@/lib/server-board";
+import { fetchInitialBoardForSsr, getClientBuildId } from "@/lib/server-board";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +11,10 @@ export default async function KioskRoutePage({
   searchParams: Promise<{ k?: string }>;
 }) {
   const [{ stationCode }, { k }] = await Promise.all([params, searchParams]);
-  const { initialBoard, initialError } = await fetchInitialBoardForSsr(
-    stationCode,
-    k
-  );
+  const [{ initialBoard, initialError }, initialBuildId] = await Promise.all([
+    fetchInitialBoardForSsr(stationCode, k),
+    Promise.resolve(getClientBuildId()),
+  ]);
 
   return (
     <DisplayBoard
@@ -22,6 +22,7 @@ export default async function KioskRoutePage({
       displayKey={k}
       initialBoard={initialBoard}
       initialError={initialError}
+      initialBuildId={initialBuildId}
     />
   );
 }
