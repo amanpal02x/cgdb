@@ -176,6 +176,7 @@ export interface DisplayBoardState {
   displayEnabled?: boolean;
   coachGuidanceEnabled?: boolean;
   hiddenCoachTrains?: string[];
+  reloadToken?: string;
   windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";
   rotationSeconds: number;
   languageIntervalSeconds: number;

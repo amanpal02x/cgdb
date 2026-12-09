@@ -189,6 +189,17 @@ export const stationsService = {
     });
     return parseJson<{ station: StationConfig; coachGuidanceEnabled: boolean }>(res);
   },
+  async reloadScreens(code: string) {
+    const res = await authFetch(`/api/stations/${encodeURIComponent(code)}/reload-screens`, {
+      method: "POST",
+    });
+    return parseJson<{
+      ok: boolean;
+      stationCode: string;
+      reloadToken: string;
+      notifiedClients: number;
+    }>(res);
+  },
   async updateConfig(patch: Partial<StationConfig> & { stationCode: string }) {
     const res = await authFetch("/api/config", {
       method: "PUT",

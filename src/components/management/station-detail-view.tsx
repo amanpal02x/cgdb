@@ -9,9 +9,11 @@ import {
   Check,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   Plus,
   Power,
+  RefreshCw,
   Ruler,
   Search,
   TrainFront,
@@ -42,6 +44,81 @@ const ZONE_PREVIEW_COLORS = [
   "#EAB308",
 ];
 
+function buildWindowsKioskBat(stationCode: string, fullDisplayUrl: string): string {
+  const safeCode = stationCode.replace(/[^A-Z0-9_-]/gi, "").toUpperCase() || "STATION";
+  const urlObj = (() => {
+    try {
+      return new URL(fullDisplayUrl);
+    } catch {
+      return null;
+    }
+  })();
+  const healthUrl = urlObj ? `${urlObj.origin}/board-version` : fullDisplayUrl;
+  const escapedDisplayUrl = fullDisplayUrl.replace(/'/g, "''");
+  const escapedHealthUrl = healthUrl.replace(/'/g, "''");
+
+  const psScript = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "powercfg /change standby-timeout-ac 0 | Out-Null",
+    "powercfg /change monitor-timeout-ac 0 | Out-Null",
+    `$healthUrl = '${escapedHealthUrl}'`,
+    `$displayUrl = '${escapedDisplayUrl}'`,
+    "while ($true) {",
+    "  try {",
+    "    $res = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 5",
+    "    if ($res.StatusCode -ge 200 -and $res.StatusCode -lt 500) { break }",
+    "  } catch {}",
+    "  Start-Sleep -Seconds 3",
+    "}",
+    "$edgePaths = @(",
+    '  "${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe",',
+    '  "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe"',
+    ")",
+    "$chromePaths = @(",
+    '  "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",',
+    '  "${env:ProgramFiles(x86)}\\Google\\Chrome\\Application\\chrome.exe",',
+    '  "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"',
+    ")",
+    "$edge = $edgePaths | Where-Object { Test-Path $_ } | Select-Object -First 1",
+    "if ($edge) {",
+    '  Start-Process -FilePath $edge -ArgumentList "--kiosk `"$displayUrl`" --edge-kiosk-type=fullscreen --no-first-run --disable-session-crashed-bubble"',
+    "} else {",
+    "  $chrome = $chromePaths | Where-Object { Test-Path $_ } | Select-Object -First 1",
+    "  if ($chrome) {",
+    '    Start-Process -FilePath $chrome -ArgumentList "--kiosk `"$displayUrl`" --no-first-run --disable-session-crashed-bubble"',
+    "  } else {",
+    "    Start-Process $displayUrl",
+    "  }",
+    "}",
+    "",
+  ].join("\r\n");
+
+  const psB64 = typeof window !== "undefined" ? window.btoa(psScript) : "";
+
+  return [
+    "@echo off",
+    "setlocal",
+    `set "STN=${safeCode}"`,
+    'set "KIOSK_DIR=%LOCALAPPDATA%\\CoachGuideKiosk"',
+    'set "STARTUP_DIR=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"',
+    'set "PS_SCRIPT=%KIOSK_DIR%\\launch-%STN%.ps1"',
+    'set "VBS_SCRIPT=%STARTUP_DIR%\\CoachGuide-%STN%.vbs"',
+    'if not exist "%KIOSK_DIR%" mkdir "%KIOSK_DIR%"',
+    "",
+    "echo Setting up CoachGuide auto-start kiosk for %STN%...",
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "[IO.File]::WriteAllText('%PS_SCRIPT%', [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${psB64}')))"`,
+    "",
+    '> "%VBS_SCRIPT%" echo Set WshShell = CreateObject("WScript.Shell")',
+    '>> "%VBS_SCRIPT%" echo WshShell.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""%PS_SCRIPT%""", 0, False',
+    "",
+    "echo Installed startup launcher at: %VBS_SCRIPT%",
+    'wscript "%VBS_SCRIPT%"',
+    "echo Display launched! Close this window.",
+    "timeout /t 4 >nul",
+    "",
+  ].join("\r\n");
+}
+
 export function StationDetailView() {
   const params = useParams<{ stationCode?: string }>();
   const { user } = useAuth();
@@ -52,6 +129,8 @@ export function StationDetailView() {
   const [inferredDirections, setInferredDirections] = React.useState<Record<string, "UP" | "DOWN">>({});
   const [loading, setLoading] = React.useState(true);
   const [togglingPower, setTogglingPower] = React.useState(false);
+  const [reloadingScreens, setReloadingScreens] = React.useState(false);
+  const [reloadSent, setReloadSent] = React.useState(false);
   const [savingTrainNo, setSavingTrainNo] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
@@ -266,6 +345,35 @@ export function StationDetailView() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleReloadScreens = async () => {
+    if (!station || !isSuperAdmin) return;
+    setReloadingScreens(true);
+    setError(null);
+    try {
+      await stationsService.reloadScreens(station.stationCode);
+      setReloadSent(true);
+      setTimeout(() => setReloadSent(false), 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send reload command");
+    } finally {
+      setReloadingScreens(false);
+    }
+  };
+
+  const handleDownloadAutoStart = () => {
+    if (!station || !isSuperAdmin) return;
+    const batContent = buildWindowsKioskBat(station.stationCode, fullDisplayUrl);
+    const blob = new Blob([batContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `coachguide-kiosk-${station.stationCode.toLowerCase()}.bat`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
@@ -335,7 +443,29 @@ export function StationDetailView() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+            {isSuperAdmin && (
+              <button
+                type="button"
+                disabled={reloadingScreens}
+                onClick={() => void handleReloadScreens()}
+                title="Force-reload all open display screens for this station"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+              >
+                {reloadSent ? (
+                  <>
+                    <Check className="size-3.5 text-emerald-600" />
+                    <span>Reload Sent</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className={`size-3.5 ${reloadingScreens ? "animate-spin" : ""}`} />
+                    <span>Reload Screens</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               disabled={togglingPower}
@@ -368,23 +498,36 @@ export function StationDetailView() {
             <span className="text-[11px] font-semibold text-slate-500 shrink-0">Display URL</span>
             <code className="font-mono text-[11px] text-slate-800 truncate">{fullDisplayUrl}</code>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 transition"
-          >
-            {copied ? (
-              <>
-                <Check className="size-3 text-emerald-600" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="size-3" />
-                <span>Copy URL</span>
-              </>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={handleDownloadAutoStart}
+                title="Download Windows auto-start kiosk script for boot/blackout recovery"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 transition"
+              >
+                <Download className="size-3" />
+                <span>Auto-Start (.bat)</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 transition"
+            >
+              {copied ? (
+                <>
+                  <Check className="size-3 text-emerald-600" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3" />
+                  <span>Copy URL</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
 

@@ -567,6 +567,7 @@ export function DisplayBoard({
   const displayKey = displayKeyProp.trim();
   const stationCode = stationCodeProp ?? routeParams?.stationCode;
   const baselineBuildIdRef = useRef<string | null>(initialBuildId?.trim() || null);
+  const baselineReloadTokenRef = useRef<string | null>(initialBoard?.reloadToken || null);
   const [boardSync, setBoardSync] = useState<{
     board: DisplayBoardState;
     receivedAtMs: number;
@@ -686,8 +687,17 @@ export function DisplayBoard({
 
     let sseConnected = false;
     let lastUpdatedAtMs = initialBoard ? Date.now() : 0;
+    let lastAttemptAtMs = initialBoard ? Date.now() : 0;
 
     const applyBoard = (data: DisplayBoardState) => {
+      if (data.reloadToken) {
+        if (!baselineReloadTokenRef.current) {
+          baselineReloadTokenRef.current = data.reloadToken;
+        } else if (data.reloadToken !== baselineReloadTokenRef.current) {
+          window.location.reload();
+          return;
+        }
+      }
       const receivedAtMs = Date.now();
       lastUpdatedAtMs = receivedAtMs;
       setNotFoundError(null);
@@ -696,6 +706,7 @@ export function DisplayBoard({
     };
 
     const loadBoard = async () => {
+      lastAttemptAtMs = Date.now();
       try {
         const res = await fetch(apiUrl(`/api/board${qs}`), {
           cache: "no-store",
@@ -723,11 +734,22 @@ export function DisplayBoard({
     }
 
     const pollId = setInterval(() => {
-      const staleMs = Date.now() - lastUpdatedAtMs;
-      if (!sseConnected || staleMs >= BOARD_POLL_CONNECTED_MS) {
+      const now = Date.now();
+      if (lastUpdatedAtMs === 0) {
+        if (now - lastAttemptAtMs >= 5_000) {
+          void loadBoard();
+        }
+        return;
+      }
+      const staleMs = now - lastUpdatedAtMs;
+      const sinceAttemptMs = now - lastAttemptAtMs;
+      if (
+        (!sseConnected && sinceAttemptMs >= BOARD_POLL_DISCONNECTED_MS) ||
+        staleMs >= BOARD_POLL_CONNECTED_MS
+      ) {
         void loadBoard();
       }
-    }, BOARD_POLL_DISCONNECTED_MS);
+    }, 5_000);
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -747,6 +769,9 @@ export function DisplayBoard({
     es.onerror = () => {
       sseConnected = false;
     };
+    es.addEventListener("reload", () => {
+      window.location.reload();
+    });
     es.onmessage = (ev) => {
       sseConnected = true;
       try {
@@ -817,6 +842,42 @@ export function DisplayBoard({
       clearInterval(intervalId);
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, []);
+
+  // Keep screen awake while kiosk display is active (supported Chromium / Android TV browsers)
+  useEffect(() => {
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    let disposed = false;
+
+    const acquireWakeLock = async () => {
+      if (disposed || document.visibilityState !== "visible") return;
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+        };
+        if (nav.wakeLock) {
+          wakeLock = await nav.wakeLock.request("screen");
+        }
+      } catch {
+        // Ignore if Wake Lock is unsupported or blocked without user gesture
+      }
+    };
+
+    void acquireWakeLock();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (wakeLock) {
+        void wakeLock.release().catch(() => undefined);
+      }
     };
   }, []);
 
