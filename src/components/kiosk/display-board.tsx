@@ -283,6 +283,13 @@ function DirectionArrowIcon({
   );
 }
 
+function formatPlatformBadge(platform?: string, cancelled?: boolean): string {
+  if (cancelled) return "-";
+  const clean = (platform || "").trim();
+  if (!clean || clean === "-") return "-";
+  return /^\d$/.test(clean) ? clean.padStart(2, "0") : clean;
+}
+
 function formatDelayDuration(delayMin: number, lang: Lang): string {
   const h = Math.floor(delayMin / 60);
   const m = delayMin % 60;
@@ -442,7 +449,7 @@ function TrainGuidanceCard({
         >
           <span>{lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}</span>
           <span className="inline-flex items-center justify-center font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] px-[clamp(0.45rem,0.8vw,1.5rem)] py-[clamp(0.15rem,0.3vh,0.5rem)] leading-[1.2]">
-            {train.platform.padStart(2, "0")}
+            {formatPlatformBadge(train.platform, train.cancelled)}
           </span>
         </span>
       </div>
@@ -1058,6 +1065,7 @@ export function DisplayBoard({
               ) : (
                 visibleTrains.map((tr) => {
                   const statusBadge = formatStatusLabel(tr, lang);
+                  const platformLabel = formatPlatformBadge(tr.platform, tr.cancelled);
                   const rowPad = isMultiPriority
                     ? "py-[clamp(0.24rem,0.5vh,0.85rem)]"
                     : hasPriorityTrains
@@ -1114,11 +1122,19 @@ export function DisplayBoard({
                           : tr.expectedArrival}
                       </td>
                       <td className={`text-center leading-[1.25] ${rowPad} px-[clamp(0.35rem,0.9vw,1.8rem)]`}>
-                        <span
-                          className={`inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] leading-[1.2] ${pfTextClass}`}
-                        >
-                          {tr.platform.padStart(2, "0")}
-                        </span>
+                        {platformLabel === "-" ? (
+                          <span
+                            className={`inline-block font-mono font-bold text-slate-400 leading-[1.2] ${cellTextClass}`}
+                          >
+                            -
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] leading-[1.2] ${pfTextClass}`}
+                          >
+                            {platformLabel}
+                          </span>
+                        )}
                       </td>
                       <td
                         className={`text-right leading-[1.25] ${rowPad} px-[clamp(0.6rem,1.5vw,3rem)]`}

@@ -455,7 +455,9 @@ export function StationDetailView() {
                       </td>
                       <td className="px-4 py-3 text-center whitespace-nowrap">
                         <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                          PF {tr.platform.padStart(2, "0")}
+                          {tr.cancelled || !tr.platform || tr.platform === "-"
+                            ? "-"
+                            : `PF ${/^\d$/.test(tr.platform) ? tr.platform.padStart(2, "0") : tr.platform}`}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center whitespace-nowrap">
