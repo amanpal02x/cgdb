@@ -167,7 +167,7 @@ function packDisplayPages(
 function isEngineCoach(coach: MappedCoach): boolean {
   return (
     coach.category === "ENGINE" ||
-    /^(ENG|ENGINE|LOCO)$/i.test(coach.label.trim())
+    /^(ENG|ENGINE|LOCO|L)$/i.test(coach.label.trim())
   );
 }
 
