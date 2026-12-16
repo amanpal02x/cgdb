@@ -14,16 +14,40 @@ import {
 import { KpiStatCard } from "@/components/dashboard/kpi-stat-card";
 import { SectionCard } from "@/components/dashboard/section-card";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ZoneTimingSelect } from "@/components/ui/zone-timing-select";
 import { useDashboardState } from "@/components/layout/dashboard-context";
 import { getTrainArrivalStatusBadge } from "@/lib/dashboard-adapter";
+import { stationsService } from "@/services/api.service";
 
 export function RoleDashboard() {
   const { user, liveSummary, isRefreshing, triggerRefresh, ensureSummaryLoaded } =
     useDashboardState();
+  const [savingTimingCode, setSavingTimingCode] = React.useState<string | null>(null);
+  const [timingError, setTimingError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     ensureSummaryLoaded();
   }, [ensureSummaryLoaded]);
+
+  const handleZoneTimingChange = async (stationCode: string, minutes: number) => {
+    setSavingTimingCode(stationCode);
+    setTimingError(null);
+    try {
+      await stationsService.updateConfig({
+        stationCode,
+        coachGuidanceWindowMinutes: minutes,
+      });
+      triggerRefresh();
+    } catch (err) {
+      setTimingError(
+        err instanceof Error
+          ? err.message
+          : `Failed to update zone display timing for ${stationCode}`
+      );
+    } finally {
+      setSavingTimingCode((cur) => (cur === stationCode ? null : cur));
+    }
+  };
 
   const isSuper = user.role === "SUPER_ADMIN";
   const isDiv = user.role === "DIVISIONAL_ADMIN";
@@ -94,6 +118,12 @@ export function RoleDashboard() {
                   <th className="px-4 py-2.5 font-semibold">Division</th>
                   <th className="px-4 py-2.5 text-center font-semibold">Platforms</th>
                   <th className="px-4 py-2.5 text-center font-semibold">Trains</th>
+                  <th
+                    title="How many minutes before arrival this station shows Train Zone Guidance"
+                    className="px-4 py-2.5 text-center font-semibold whitespace-nowrap"
+                  >
+                    Zone Timing
+                  </th>
                   <th className="px-4 py-2.5 text-right font-semibold">Display</th>
                 </tr>
               </thead>
@@ -126,6 +156,14 @@ export function RoleDashboard() {
                           {st.stoppingTrainCount}
                         </span>
                       </td>
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        <ZoneTimingSelect
+                          stationCode={st.stationCode}
+                          value={st.coachGuidanceWindowMinutes}
+                          disabled={savingTimingCode === st.stationCode}
+                          onChange={(mins) => void handleZoneTimingChange(st.stationCode, mins)}
+                        />
+                      </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
                           <span
@@ -157,6 +195,9 @@ export function RoleDashboard() {
               </tbody>
             </table>
           </div>
+        )}
+        {timingError && (
+          <p className="mt-2 px-4 pb-3 text-xs text-red-600">{timingError}</p>
         )}
       </SectionCard>
 
@@ -235,6 +276,9 @@ export function RoleDashboard() {
               </tbody>
             </table>
           </div>
+        )}
+        {timingError && (
+          <p className="mt-2 px-4 pb-3 text-xs text-red-600">{timingError}</p>
         )}
       </SectionCard>
     </div>

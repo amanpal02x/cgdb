@@ -63,6 +63,10 @@ export interface StationConfig {
   displayPath?: string;
   displayEnabled?: boolean;
   coachGuidanceEnabled?: boolean;
+  coachGuidanceWindowMinutes?: number;
+  leftEndLabel?: string;
+  rightEndLabel?: string;
+  zone1At?: "DOWN" | "UP";
   upTowardsLabel: string;
   downTowardsLabel: string;
   upNeighborCodes: string[];
@@ -171,10 +175,14 @@ export interface DisplayBoardState {
     division: string;
     upTowardsLabel: string;
     downTowardsLabel: string;
+    leftEndLabel?: string;
+    rightEndLabel?: string;
+    zone1At?: "DOWN" | "UP";
   };
   mode: "LIVE" | "SIMULATED";
   displayEnabled?: boolean;
   coachGuidanceEnabled?: boolean;
+  coachGuidanceWindowMinutes?: number;
   hiddenCoachTrains?: string[];
   reloadToken?: string;
   windowMode: "STRICT_60_15_10" | "PREVIEW_ALL";

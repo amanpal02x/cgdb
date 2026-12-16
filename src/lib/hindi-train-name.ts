@@ -133,6 +133,7 @@ const STATION_WORD_HI: Record<string, string> = {
   CITY: "सिटी",
   CANT: "कैंट",
   CANTT: "कैंट",
+  END: "छोर",
   TERMINUS: "टर्मिनस",
   TERMINAL: "टर्मिनल",
 };

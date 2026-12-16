@@ -16,8 +16,10 @@ import {
 import { SectionCard } from "@/components/dashboard/section-card";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { FormModal } from "@/components/ui/form-modal";
+import { ZoneTimingSelect } from "@/components/ui/zone-timing-select";
 import { useAuth } from "@/hooks/use-auth";
 import { copyText } from "@/lib/clipboard";
+import { DEFAULT_ZONE_TIMING_MINUTES } from "@/lib/dashboard-adapter";
 import { divisionsService, stationsService } from "@/services/api.service";
 import type { DivisionRecord } from "@/types/coachguide";
 import type { StationConfig } from "@/types/legacy-board";
@@ -35,6 +37,7 @@ export function StationsManager() {
   const [pageError, setPageError] = React.useState<string | null>(null);
   const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
   const [togglingGuidanceCode, setTogglingGuidanceCode] = React.useState<string | null>(null);
+  const [savingTimingCode, setSavingTimingCode] = React.useState<string | null>(null);
   const [successMessage, setSuccessMessage] = React.useState<string | null>(null);
   const successTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -60,6 +63,9 @@ export function StationsManager() {
   const [fetchingMeta, setFetchingMeta] = React.useState(false);
   const [lengthM, setLengthM] = React.useState(550);
   const [zoneCount, setZoneCount] = React.useState(6);
+  const [leftEndLabel, setLeftEndLabel] = React.useState("HWH END");
+  const [rightEndLabel, setRightEndLabel] = React.useState("BSP END");
+  const [zone1At, setZone1At] = React.useState<"DOWN" | "UP">("DOWN");
   const [creating, setCreating] = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -121,6 +127,9 @@ export function StationsManager() {
     setFetchingMeta(false);
     setLengthM(550);
     setZoneCount(6);
+    setLeftEndLabel("HWH END");
+    setRightEndLabel("BSP END");
+    setZone1At("DOWN");
     setModalError(null);
     if (user?.role === "DIVISIONAL_ADMIN" && user.divisionId) {
       setDivisionId(user.divisionId);
@@ -140,6 +149,9 @@ export function StationsManager() {
     setPlatformNamesInput(stn.platforms.map((p) => p.platformNo).join(", "));
     setLengthM(stn.platforms[0]?.lengthM || 550);
     setZoneCount(stn.platforms[0]?.zoneCount || 6);
+    setLeftEndLabel(stn.leftEndLabel || "HWH END");
+    setRightEndLabel(stn.rightEndLabel || "BSP END");
+    setZone1At(stn.zone1At === "UP" ? "UP" : "DOWN");
     setRawPlatformHint(null);
     setFetchingMeta(false);
     setModalError(null);
@@ -201,6 +213,38 @@ export function StationsManager() {
       );
     } finally {
       setTogglingGuidanceCode((cur) => (cur === stn.stationCode ? null : cur));
+    }
+  };
+
+  const handleZoneTimingChange = async (stn: StationConfig, nextMinutes: number) => {
+    const safeMinutes = Math.max(5, Math.min(240, Math.round(nextMinutes || DEFAULT_ZONE_TIMING_MINUTES)));
+    setSavingTimingCode(stn.stationCode);
+    setPageError(null);
+    try {
+      const res = await stationsService.updateConfig({
+        stationCode: stn.stationCode,
+        coachGuidanceWindowMinutes: safeMinutes,
+      });
+      setStations((prev) =>
+        prev.map((item) =>
+          item.stationCode === stn.stationCode
+            ? {
+                ...item,
+                ...res.config,
+                coachGuidanceWindowMinutes:
+                  res.config.coachGuidanceWindowMinutes ?? safeMinutes,
+              }
+            : item
+        )
+      );
+    } catch (err) {
+      setPageError(
+        err instanceof Error
+          ? err.message
+          : `Failed to update zone display timing for ${stn.stationCode}`
+      );
+    } finally {
+      setSavingTimingCode((cur) => (cur === stn.stationCode ? null : cur));
     }
   };
 
@@ -273,6 +317,9 @@ export function StationsManager() {
           stationCode: editingStation.stationCode,
           stationName: stationNameInput.trim() || editingStation.stationName,
           stationNameHindi: stationNameInput.trim() || editingStation.stationNameHindi,
+          leftEndLabel: leftEndLabel.trim() || "HWH END",
+          rightEndLabel: rightEndLabel.trim() || "BSP END",
+          zone1At,
           ...(user?.role === "SUPER_ADMIN" ? { divisionId: divisionId || null } : {}),
           platforms,
         });
@@ -298,6 +345,9 @@ export function StationsManager() {
         stationName: stationNameInput.trim() || selected?.name,
         query: rawQuery,
         divisionId: activeDivisionId || null,
+        leftEndLabel: leftEndLabel.trim() || "HWH END",
+        rightEndLabel: rightEndLabel.trim() || "BSP END",
+        zone1At,
         platforms,
         setActive: true,
       });
@@ -379,6 +429,12 @@ export function StationsManager() {
                   <th className="px-4 py-2.5 text-center font-semibold">Platforms</th>
                   <th className="px-4 py-2.5 text-center font-semibold">Trains</th>
                   <th className="px-4 py-2.5 text-center font-semibold">Display</th>
+                  <th
+                    title="How many minutes before arrival the station shows Train Zone Guidance"
+                    className="px-4 py-2.5 text-center font-semibold whitespace-nowrap"
+                  >
+                    Zone Timing
+                  </th>
                   <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -394,6 +450,7 @@ export function StationsManager() {
                   const isDisplayOn = stn.displayEnabled !== false;
                   const isGuidanceOn = stn.coachGuidanceEnabled !== false;
                   const isTogglingGuidance = togglingGuidanceCode === stn.stationCode;
+                  const isSavingTiming = savingTimingCode === stn.stationCode;
                   return (
                     <tr key={stn.stationCode} className="group hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -463,6 +520,14 @@ export function StationsManager() {
                             <span>Open</span>
                           </Link>
                         </div>
+                      </td>
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        <ZoneTimingSelect
+                          stationCode={stn.stationCode}
+                          value={stn.coachGuidanceWindowMinutes}
+                          disabled={isSavingTiming}
+                          onChange={(mins) => void handleZoneTimingChange(stn, mins)}
+                        />
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
@@ -724,6 +789,48 @@ export function StationsManager() {
                 placeholder="e.g. 1, 2, 3, 4"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 outline-none focus:border-[#0A192F] focus:ring-2 focus:ring-[#0A192F]/15"
               />
+            </div>
+
+            <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Left End Label (←)
+                </label>
+                <input
+                  type="text"
+                  value={leftEndLabel}
+                  onChange={(e) => setLeftEndLabel(e.target.value)}
+                  placeholder="HWH END"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#0A192F]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Right End Label (→)
+                </label>
+                <input
+                  type="text"
+                  value={rightEndLabel}
+                  onChange={(e) => setRightEndLabel(e.target.value)}
+                  placeholder="BSP END"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#0A192F]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Zone-1 End Side
+                </label>
+                <select
+                  value={zone1At}
+                  onChange={(e) =>
+                    setZone1At(e.target.value === "UP" ? "UP" : "DOWN")
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#0A192F]"
+                >
+                  <option value="DOWN">Left (DOWN Side)</option>
+                  <option value="UP">Right (UP Side)</option>
+                </select>
+              </div>
             </div>
           </div>
 

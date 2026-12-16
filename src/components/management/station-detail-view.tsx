@@ -23,6 +23,7 @@ import { KpiStatCard } from "@/components/dashboard/kpi-stat-card";
 import { SectionCard } from "@/components/dashboard/section-card";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { FormModal } from "@/components/ui/form-modal";
+import { ZoneTimingSelect } from "@/components/ui/zone-timing-select";
 import { useAuth } from "@/hooks/use-auth";
 import { copyText } from "@/lib/clipboard";
 import { getTrainArrivalStatusBadge, ROLE_HOME_PATH } from "@/lib/dashboard-adapter";
@@ -129,6 +130,7 @@ export function StationDetailView() {
   const [inferredDirections, setInferredDirections] = React.useState<Record<string, "UP" | "DOWN">>({});
   const [loading, setLoading] = React.useState(true);
   const [togglingPower, setTogglingPower] = React.useState(false);
+  const [savingZoneTiming, setSavingZoneTiming] = React.useState(false);
   const [reloadingScreens, setReloadingScreens] = React.useState(false);
   const [reloadSent, setReloadSent] = React.useState(false);
   const [savingTrainNo, setSavingTrainNo] = React.useState<string | null>(null);
@@ -180,6 +182,36 @@ export function StationDetailView() {
   React.useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  const handleZoneTimingChange = async (minutes: number) => {
+    if (!station) return;
+    setSavingZoneTiming(true);
+    setError(null);
+    try {
+      const res = await stationsService.updateConfig({
+        stationCode: station.stationCode,
+        coachGuidanceWindowMinutes: minutes,
+      });
+      setStation((prev) =>
+        prev
+          ? {
+              ...prev,
+              coachGuidanceWindowMinutes:
+                res.config.coachGuidanceWindowMinutes ?? minutes,
+            }
+          : prev
+      );
+      await loadDetail();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not update zone display timing"
+      );
+    } finally {
+      setSavingZoneTiming(false);
+    }
+  };
 
   const handleTogglePower = async () => {
     if (!station) return;
@@ -499,6 +531,17 @@ export function StationDetailView() {
             <code className="font-mono text-[11px] text-slate-800 truncate">{fullDisplayUrl}</code>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5">
+              <span className="text-[11px] font-semibold text-slate-600">
+                Zone Timing
+              </span>
+              <ZoneTimingSelect
+                stationCode={station.stationCode}
+                value={station.coachGuidanceWindowMinutes}
+                disabled={savingZoneTiming}
+                onChange={(mins) => void handleZoneTimingChange(mins)}
+              />
+            </div>
             {isSuperAdmin && (
               <button
                 type="button"

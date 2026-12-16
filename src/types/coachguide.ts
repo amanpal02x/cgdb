@@ -45,6 +45,7 @@ export interface LiveDashboardSummary {
     platformCount: number;
     stoppingTrainCount: number;
     displayEnabled?: boolean;
+    coachGuidanceWindowMinutes?: number;
     displayPath: string;
   }>;
   upcomingArrivals: Array<{

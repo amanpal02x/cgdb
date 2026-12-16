@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { useParams } from "next/navigation";
 import { apiUrl } from "@/lib/legacy-api";
 import {
@@ -17,8 +18,11 @@ import type {
 type Lang = "EN" | "HI";
 
 const COACHES_PER_ZONE = 4;
-const GUIDANCE_WINDOW_MIN = 240;
+const DEFAULT_GUIDANCE_WINDOW_MIN = 30;
 const PAST_EXPECTED_GRACE_MIN = 15;
+const ZONE_TRAINS_PER_PAGE = 2;
+const ZONE_PAGE_DURATION_MS = 15_000;
+const ZONE_LANG_STEP_MS = ZONE_PAGE_DURATION_MS / 2;
 const BOARD_TICK_MS = 15_000;
 const BOARD_POLL_DISCONNECTED_MS = 30_000;
 const BOARD_POLL_CONNECTED_MS = 120_000;
@@ -98,7 +102,11 @@ function shouldShowCoachGuidance(
 
   const liveEta = getLiveEtaMinutes(train, board, boardReceivedAtMs, nowMs);
   if (liveEta === null) return false;
-  return liveEta <= GUIDANCE_WINDOW_MIN && liveEta >= -PAST_EXPECTED_GRACE_MIN;
+  const windowMin = Math.max(
+    5,
+    Math.min(240, board?.coachGuidanceWindowMinutes ?? DEFAULT_GUIDANCE_WINDOW_MIN)
+  );
+  return liveEta <= windowMin && liveEta >= -PAST_EXPECTED_GRACE_MIN;
 }
 
 function hasCoachGuidance(
@@ -134,34 +142,14 @@ function canExpandTrainGuidance(
   return hasCoachGuidance(train);
 }
 
-function packDisplayPages(
-  trains: TrainBoardItem[],
-  expandedTrainNos: Set<string>,
-  bodyAvailPx: number,
-  rowHeightPx: number,
-  stripBlockHeightPx: number
-): TrainBoardItem[][] {
-  if (trains.length === 0) return [[]];
-  const pages: TrainBoardItem[][] = [];
-  let current: TrainBoardItem[] = [];
-  let usedPx = 0;
-
-  for (const tr of trains) {
-    const isExpanded = expandedTrainNos.has(tr.trainNo.trim());
-    const itemCost = isExpanded ? rowHeightPx + stripBlockHeightPx : rowHeightPx;
-    if (current.length > 0 && usedPx + itemCost > bodyAvailPx) {
-      pages.push(current);
-      current = [tr];
-      usedPx = itemCost;
-    } else {
-      current.push(tr);
-      usedPx += itemCost;
-    }
+function chunkItems<T>(items: T[], size: number): T[][] {
+  if (items.length === 0) return [];
+  const safeSize = Math.max(1, size);
+  const pages: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    pages.push(items.slice(i, i + safeSize));
   }
-  if (current.length > 0) {
-    pages.push(current);
-  }
-  return pages.length > 0 ? pages : [[]];
+  return pages;
 }
 
 function isEngineCoach(coach: MappedCoach): boolean {
@@ -172,9 +160,8 @@ function isEngineCoach(coach: MappedCoach): boolean {
 }
 
 /**
- * Group non-engine coaches into sequential zones of 4 coaches each
- * (with any remaining coaches placed in the tail zone), aligned left-to-right
- * with physical platform zones (UP: engine on left, DOWN: engine on right).
+ * Group physically ordered left-to-right (Howrah -> Bilaspur) non-engine coaches
+ * into sequential zones of 4 coaches each, preserving platform Left -> Right order.
  */
 function buildCoachZones(
   train: TrainBoardItem
@@ -184,14 +171,7 @@ function buildCoachZones(
       ? train.mappedCoaches
       : train.zones.flatMap((z) => z.coaches);
 
-  const engineFirstCoaches =
-    rawCoaches.length > 1 &&
-      isEngineCoach(rawCoaches[rawCoaches.length - 1]) &&
-      !isEngineCoach(rawCoaches[0])
-      ? [...rawCoaches].reverse()
-      : rawCoaches;
-
-  const passengerCoaches = engineFirstCoaches.filter((c) => !isEngineCoach(c));
+  const passengerCoaches = rawCoaches.filter((c) => !isEngineCoach(c));
   const totalCoaches = passengerCoaches.length;
   if (totalCoaches === 0) return [];
 
@@ -200,92 +180,47 @@ function buildCoachZones(
     passengerCoaches.slice(i * COACHES_PER_ZONE, (i + 1) * COACHES_PER_ZONE)
   ).filter((chunk) => chunk.length > 0);
 
-  const orientedChunks =
-    train.direction === "DOWN"
-      ? [...chunks].reverse().map((chunk) => [...chunk].reverse())
-      : chunks;
-
-  return orientedChunks.map((coaches, idx) => ({
+  return chunks.map((coaches, idx) => ({
     zoneNumber: idx + 1,
     coaches,
   }));
 }
 
-function formatTowardsStation(
+function formatCorridorEndLabel(
   rawLabel: string | undefined,
+  fallbackEn: string,
   lang: Lang
-): string | null {
-  const cleaned = (rawLabel ?? "")
+): string {
+  const cleaned = (rawLabel || fallbackEn)
     .replace(/^(engine\s+towards|towards|to)\s+/i, "")
+    .replace(/\s*\([^)]*\)\s*$/, "")
     .trim();
-  if (!cleaned || /^(up|down|left|right)$/i.test(cleaned)) {
+  const safe =
+    !cleaned || /^(up|down|left|right|up side|down side)$/i.test(cleaned)
+      ? fallbackEn
+      : cleaned;
+  return lang === "HI" ? getHindiStationName({ name: safe }) : safe.toUpperCase();
+}
+
+function getEngineSide(
+  train: TrainBoardItem,
+  station: DisplayBoardState["station"] | undefined
+): "LEFT" | "RIGHT" | null {
+  if (train.direction !== "UP" && train.direction !== "DOWN") {
     return null;
   }
-  return lang === "HI"
-    ? getHindiStationName({ name: cleaned })
-    : cleaned.toUpperCase();
-}
-
-function getDestinationLabel(
-  train: TrainBoardItem,
-  station: DisplayBoardState["station"] | undefined,
-  lang: Lang
-): string {
-  if (train.destName || train.dest) {
-    return lang === "HI"
-      ? getHindiStationName({
-        code: train.dest,
-        name: train.destName || train.dest,
-      })
-      : (train.destName || train.dest).toUpperCase();
-  }
-  const towards =
-    train.direction === "UP"
-      ? formatTowardsStation(station?.upTowardsLabel, lang)
-      : train.direction === "DOWN"
-        ? formatTowardsStation(station?.downTowardsLabel, lang)
-        : null;
-  if (towards) return towards;
-  if (train.engineSideLabel?.trim()) {
-    return train.engineSideLabel.trim().toUpperCase();
-  }
-  return lang === "HI" ? "आगे की दिशा" : "FORWARD";
-}
-
-function getDirectionArrowLabel(
-  train: TrainBoardItem,
-  station: DisplayBoardState["station"] | undefined,
-  lang: Lang
-): string {
-  const cleanName = (raw?: string) =>
-    (raw || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
-
-  if (train.destName || train.dest) {
-    const cleanedDest = cleanName(train.destName || train.dest) || train.dest;
-    return lang === "HI"
-      ? getHindiStationName({
-        code: train.dest,
-        name: cleanedDest,
-      })
-      : cleanedDest.toUpperCase();
-  }
-
-  const towards =
-    train.direction === "UP"
-      ? formatTowardsStation(station?.upTowardsLabel, lang)
-      : train.direction === "DOWN"
-        ? formatTowardsStation(station?.downTowardsLabel, lang)
-        : null;
-  if (towards) return cleanName(towards) || towards;
-  return cleanName(getDestinationLabel(train, station, lang));
+  const zone1At = station?.zone1At === "UP" ? "UP" : "DOWN";
+  return train.direction === zone1At ? "LEFT" : "RIGHT";
 }
 
 function DirectionArrowIcon({
   direction,
   className,
+  style,
 }: {
   direction: "left" | "right";
   className?: string;
+  style?: React.CSSProperties;
 }) {
   return (
     <svg
@@ -293,6 +228,7 @@ function DirectionArrowIcon({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
+      style={style}
       aria-hidden="true"
     >
       <path
@@ -384,100 +320,412 @@ function formatStatusLabel(
   };
 }
 
-function InlineCoachZoneStrip({
+interface ViewportMetrics {
+  rootW: number;
+  rootH: number;
+  sectionW: number;
+  sectionH: number;
+  headH: number;
+}
+
+function SideDirectionCard({
+  arrowDirection,
+  label,
+  isEngine,
+  lang,
+  sideBoxW,
+  sidePadX,
+  sidePadY,
+  arrowW,
+  arrowH,
+  labelPx,
+  badgePx,
+}: {
+  arrowDirection: "left" | "right";
+  label: string;
+  isEngine: boolean;
+  lang: Lang;
+  sideBoxW: number;
+  sidePadX: number;
+  sidePadY: number;
+  arrowW: number;
+  arrowH: number;
+  labelPx: number;
+  badgePx: number;
+}) {
+  const keepSingleLine =
+    !label.trim().includes(" ") || label.trim().length <= 10;
+
+  return (
+    <div className="shrink-0 self-end flex items-center justify-center">
+      <div
+        style={{ width: `${sideBoxW}px` }}
+        className={`rounded-2xl overflow-hidden flex flex-col transition-all ${
+          isEngine
+            ? "border-2 border-[#0B2A5B] bg-gradient-to-b from-amber-50/60 via-white to-white shadow-md"
+            : "border-2 border-slate-300/90 bg-gradient-to-b from-white via-white to-slate-100/80 shadow-xs"
+        }`}
+      >
+        {isEngine ? (
+          <div
+            style={{
+              fontSize: `${badgePx}px`,
+              lineHeight: 1.15,
+              paddingTop: `${Math.max(4, Math.round(badgePx * 0.34))}px`,
+              paddingBottom: `${Math.max(4, Math.round(badgePx * 0.34))}px`,
+            }}
+            className="bg-gradient-to-r from-[#091A3A] via-[#102E5C] to-[#174182] border-b-2 border-amber-400 text-amber-300 font-black tracking-widest uppercase text-center"
+          >
+            {lang === "HI" ? "इंजन" : "ENGINE"}
+          </div>
+        ) : (
+          <div className="h-[3px] bg-gradient-to-r from-slate-300 via-slate-400/80 to-slate-300" />
+        )}
+
+        <div
+          style={{
+            paddingLeft: `${sidePadX}px`,
+            paddingRight: `${sidePadX}px`,
+            paddingTop: `${sidePadY}px`,
+            paddingBottom: `${sidePadY}px`,
+            gap: `${Math.max(5, Math.round(labelPx * 0.3))}px`,
+          }}
+          className="flex flex-col items-center justify-center text-center"
+        >
+          <span
+            style={{ fontSize: `${labelPx}px`, lineHeight: 1.15 }}
+            className={`font-black tracking-wide uppercase max-w-full ${
+              keepSingleLine ? "whitespace-nowrap" : "break-normal"
+            } ${isEngine ? "text-[#0B2A5B]" : "text-slate-800"}`}
+          >
+            {label}
+          </span>
+          <span
+            style={{
+              paddingLeft: `${Math.max(8, Math.round(arrowW * 0.28))}px`,
+              paddingRight: `${Math.max(8, Math.round(arrowW * 0.28))}px`,
+              paddingTop: `${Math.max(3, Math.round(arrowH * 0.18))}px`,
+              paddingBottom: `${Math.max(3, Math.round(arrowH * 0.18))}px`,
+            }}
+            className={`inline-flex items-center justify-center rounded-full ${
+              isEngine ? "bg-[#0B2A5B]/10" : "bg-slate-200/75"
+            }`}
+          >
+            <DirectionArrowIcon
+              direction={arrowDirection}
+              className={isEngine ? "text-[#0B2A5B] shrink-0" : "text-slate-700 shrink-0"}
+              style={{ width: `${arrowW}px`, height: `${arrowH}px` }}
+            />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TrainZoneCard({
   train,
   station,
   lang,
-  stripInnerHeightPx,
+  isSingle,
+  viewport,
 }: {
   train: TrainBoardItem;
   station: DisplayBoardState["station"] | undefined;
   lang: Lang;
-  stripInnerHeightPx: number;
+  isSingle: boolean;
+  viewport: ViewportMetrics;
 }) {
   const coachZones = buildCoachZones(train);
-  const arrowLabel = getDirectionArrowLabel(train, station, lang);
-  const isDown = train.direction === "DOWN";
+  const leftSideLabel = formatCorridorEndLabel(station?.leftEndLabel, "HWH END", lang);
+  const rightSideLabel = formatCorridorEndLabel(station?.rightEndLabel, "BSP END", lang);
+  const engineSide = getEngineSide(train, station);
+  const statusBadge = formatStatusLabel(train, lang);
+  const platformLabel = formatPlatformBadge(train.platform, train.cancelled);
 
-  const arrowSign = (
-    <div className="shrink-0 w-[clamp(4.6rem,min(11.5vw,15vh),28rem)] rounded-xl border border-[#0B2A5B]/25 bg-gradient-to-b from-slate-50 to-slate-100/90 px-[clamp(0.3rem,0.7vw,1.5rem)] py-[clamp(0.2rem,0.4vh,0.8rem)] flex flex-col items-center justify-center text-center gap-0.5 shadow-2xs">
-      <DirectionArrowIcon
-        direction={isDown ? "right" : "left"}
-        className="w-[clamp(1.45rem,min(2.9vw,3.8vh),6.2rem)] h-[clamp(0.85rem,min(1.5vw,2vh),3.3rem)] text-[#0B2A5B] shrink-0"
-      />
-      <span className="text-[clamp(0.65rem,min(1.25vw,1.6vh),2.7rem)] font-extrabold tracking-wide uppercase text-[#0B2A5B] leading-[1.25] py-0.5 truncate max-w-full">
-        {arrowLabel}
-      </span>
-    </div>
+  const totalZones = coachZones.length;
+  const useTwoRows = totalZones > 4;
+  const gridCols = useTwoRows ? Math.ceil(totalZones / 2) : Math.max(1, totalZones);
+  const gridRows = useTwoRows ? 2 : 1;
+
+  const sectionGapPx = Math.round(Math.max(10, viewport.rootH * 0.016));
+  const cardH = isSingle
+    ? viewport.sectionH
+    : Math.max(160, (viewport.sectionH - sectionGapPx) / 2);
+  const cardW = Math.max(320, viewport.sectionW);
+
+  const headingRowH = Math.round(
+    Math.max(24, Math.min(cardH * (isSingle ? 0.068 : 0.115), viewport.rootH * 0.048))
+  );
+  const valueRowH = Math.round(
+    Math.max(40, Math.min(cardH * (isSingle ? 0.115 : 0.175), viewport.rootH * 0.088))
+  );
+  const headerH = headingRowH + valueRowH;
+  const headingFontPx = Math.round(
+    Math.max(13, Math.min(headingRowH * 0.56, cardW * 0.0155))
+  );
+  const headerMainPx = Math.round(
+    Math.max(18, Math.min(valueRowH * 0.52, cardW * 0.025))
+  );
+  const headerStatusPx = Math.round(Math.max(16, headerMainPx * 0.88));
+  const cardPadX = Math.round(Math.max(14, cardW * 0.02));
+  const bodyPadY = Math.round(Math.max(10, cardH * 0.032));
+  const gridGapPx = Math.round(Math.max(10, Math.min(cardW * 0.013, cardH * 0.03)));
+
+  const sideBoxW = Math.round(
+    Math.max(114, Math.min(cardW * 0.138, cardH * (isSingle ? 0.34 : 0.54)))
+  );
+  const zonesAvailW = Math.max(240, cardW - cardPadX * 2 - sideBoxW * 2 - gridGapPx * 2.5);
+  const zonesAvailH = Math.max(96, cardH - headerH - bodyPadY * 2);
+  const zoneBoxW = (zonesAvailW - gridGapPx * (gridCols - 1)) / gridCols;
+  const zoneBoxH = (zonesAvailH - gridGapPx * (gridRows - 1)) / gridRows;
+
+  const zoneTitlePx = Math.round(
+    Math.max(15, Math.min(zoneBoxH * 0.19, zoneBoxW * 0.165))
   );
 
+  const maxCoachChars = Math.max(
+    8,
+    ...coachZones.map((z) => z.coaches.map((c) => c.label).join(" · ").length)
+  );
+  const coachTextPx = Math.round(
+    Math.max(
+      13,
+      Math.min(
+        zoneBoxH * 0.23,
+        zoneBoxW * 0.145,
+        (zoneBoxW * 0.86) / (maxCoachChars * 0.50)
+      )
+    )
+  );
+
+  const sidePadX = Math.round(Math.max(10, sideBoxW * 0.08));
+  const innerSideW = Math.max(60, sideBoxW - sidePadX * 2 - 4);
+  const maxSingleLineTarget = Math.max(
+    5,
+    ...[leftSideLabel, rightSideLabel].map((s) => {
+      const t = s.trim();
+      if (!t.includes(" ") || t.length <= 10) return t.length;
+      return Math.max(...t.split(/\s+/).map((w) => w.length));
+    })
+  );
+  const sideLabelPx = Math.round(
+    Math.max(
+      11,
+      Math.min(
+        sideBoxW * 0.165,
+        cardH * (isSingle ? 0.048 : 0.075),
+        innerSideW / (maxSingleLineTarget * 0.66)
+      )
+    )
+  );
+  const sidePadY = Math.round(Math.max(8, sideLabelPx * 0.42));
+  const arrowW = Math.round(Math.max(22, Math.min(sideBoxW * 0.42, sideLabelPx * 1.9)));
+  const arrowH = Math.round(arrowW * 0.5);
+  const engineBadgePx = Math.round(Math.max(11, sideLabelPx * 0.82));
+
   return (
-    <div
-      style={{ height: `${stripInnerHeightPx}px` }}
-      className="w-full flex items-stretch gap-[clamp(0.4rem,0.8vw,1.6rem)]"
-    >
-      {/* UP Direction Arrow Sign (Left) */}
-      {!isDown && arrowSign}
-
-      {/* All Rectangular Zones in One Line */}
-      <div
-        className="flex-1 min-w-0 grid gap-[clamp(0.35rem,0.7vw,1.4rem)]"
-        style={{
-          gridTemplateColumns: `repeat(${coachZones.length}, minmax(0, 1fr))`,
-        }}
-      >
-        {coachZones.map((zone) => (
+    <div className="h-full min-h-0 bg-white border border-slate-200/90 rounded-2xl shadow-sm flex flex-col overflow-hidden">
+      {/* Structured 4-Column Headings + Train Identity Bar */}
+      <div className="shrink-0 flex flex-col">
+        <div
+          style={{
+            height: `${headingRowH}px`,
+            fontSize: `${headingFontPx}px`,
+            lineHeight: 1.2,
+          }}
+          className="bg-slate-100 border-b border-slate-300 text-black font-bold tracking-wider uppercase flex items-center"
+        >
           <div
-            key={zone.zoneNumber}
-            className="min-h-0 min-w-0 bg-white border border-[#0B2A5B]/25 rounded-xl overflow-hidden shadow-2xs flex flex-col"
+            style={{ paddingLeft: `${cardPadX}px`, paddingRight: `${Math.round(cardPadX * 0.6)}px` }}
+            className="w-[42%] truncate"
           >
-            {/* Highlighted Zone Banner */}
-            <div className="flex-[1.15] min-h-0 bg-gradient-to-r from-[#0A192F] via-[#102E5C] to-[#17407D] px-1.5 flex items-center justify-center text-center border-b-2 border-amber-400">
-              <span
-                className={`font-black tracking-wider uppercase text-white leading-[1.3] py-0.5 truncate drop-shadow-sm ${coachZones.length >= 9
-                  ? "text-[clamp(0.75rem,min(1.25vw,2vh),3rem)]"
-                  : coachZones.length >= 7
-                    ? "text-[clamp(0.88rem,min(1.55vw,2.35vh),3.5rem)]"
-                    : coachZones.length >= 5
-                      ? "text-[clamp(0.98rem,min(1.85vw,2.7vh),4rem)]"
-                      : "text-[clamp(1.08rem,min(2.3vw,2.95vh),4.6rem)]"
-                  }`}
-              >
-                {lang === "HI" ? `ज़ोन-${zone.zoneNumber}` : `ZONE-${zone.zoneNumber}`}
-              </span>
-            </div>
-
-            {/* Coaches in One Line */}
-            <div
-              className={`flex-1 min-h-0 bg-gradient-to-b from-white to-slate-50 px-1.5 flex items-center justify-center flex-nowrap whitespace-nowrap gap-[clamp(0.12rem,0.3vw,0.7rem)] font-bold tracking-tight text-slate-800 leading-none overflow-hidden ${coachZones.length >= 9
-                ? "text-[clamp(0.6rem,min(0.95vw,1.6vh),2.4rem)]"
-                : coachZones.length >= 7
-                  ? "text-[clamp(0.7rem,min(1.15vw,1.9vh),2.8rem)]"
-                  : coachZones.length >= 5
-                    ? "text-[clamp(0.78rem,min(1.35vw,2.15vh),3.2rem)]"
-                    : "text-[clamp(0.88rem,min(1.65vw,2.45vh),3.8rem)]"
-                }`}
-            >
-              {zone.coaches.map((coach, idx) => (
-                <span
-                  key={`${zone.zoneNumber}-${coach.label}-${idx}`}
-                  className="inline-flex items-center gap-[clamp(0.12rem,0.3vw,0.7rem)] shrink-0"
-                >
-                  {idx > 0 && (
-                    <span aria-hidden="true" className="text-sky-600/60 font-bold">
-                      ·
-                    </span>
-                  )}
-                  <span>{coach.label}</span>
-                </span>
-              ))}
-            </div>
+            {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
           </div>
-        ))}
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.5)}px`, paddingRight: `${Math.round(cardPadX * 0.5)}px` }}
+            className="w-[17%] truncate"
+          >
+            {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
+          </div>
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.4)}px`, paddingRight: `${Math.round(cardPadX * 0.4)}px` }}
+            className="w-[13%] text-center truncate"
+          >
+            {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
+          </div>
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.6)}px`, paddingRight: `${cardPadX}px` }}
+            className="w-[28%] text-right truncate"
+          >
+            {lang === "HI" ? "स्थिति" : "STATUS"}
+          </div>
+        </div>
+
+        <div
+          style={{ height: `${valueRowH}px` }}
+          className="bg-white border-b border-slate-200 flex items-center"
+        >
+          <div
+            style={{ paddingLeft: `${cardPadX}px`, paddingRight: `${Math.round(cardPadX * 0.6)}px` }}
+            className="w-[42%] min-w-0 flex items-center gap-[clamp(0.45rem,1vw,1.75rem)]"
+          >
+            <span
+              style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.15 }}
+              className="font-mono font-extrabold text-[#0B2A5B] tabular-nums shrink-0"
+            >
+              {train.trainNo}
+            </span>
+            <span
+              style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.2 }}
+              className="font-bold text-black truncate"
+            >
+              {lang === "HI" ? getHindiTrainName(train) : train.trainName}
+            </span>
+          </div>
+
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.5)}px`, paddingRight: `${Math.round(cardPadX * 0.5)}px` }}
+            className="w-[17%] font-mono font-extrabold text-black tabular-nums whitespace-nowrap"
+          >
+            <span style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.15 }}>
+              {train.cancelled ? train.scheduledArrival : train.expectedArrival}
+            </span>
+          </div>
+
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.4)}px`, paddingRight: `${Math.round(cardPadX * 0.4)}px` }}
+            className="w-[13%] text-center"
+          >
+            {platformLabel === "-" ? (
+              <span
+                style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.15 }}
+                className="font-mono font-bold text-slate-400"
+              >
+                -
+              </span>
+            ) : (
+              <span
+                style={{
+                  fontSize: `${Math.round(headerMainPx * 0.9)}px`,
+                  lineHeight: 1.15,
+                  paddingLeft: `${Math.round(headerMainPx * 0.45)}px`,
+                  paddingRight: `${Math.round(headerMainPx * 0.45)}px`,
+                  paddingTop: `${Math.round(headerMainPx * 0.12)}px`,
+                  paddingBottom: `${Math.round(headerMainPx * 0.12)}px`,
+                }}
+                className="inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] shadow-2xs"
+              >
+                {platformLabel}
+              </span>
+            )}
+          </div>
+
+          <div
+            style={{ paddingLeft: `${Math.round(cardPadX * 0.6)}px`, paddingRight: `${cardPadX}px` }}
+            className="w-[28%] text-right min-w-0"
+          >
+            <span
+              style={{ fontSize: `${headerStatusPx}px`, lineHeight: 1.15 }}
+              className={`inline-flex items-center justify-end whitespace-nowrap max-w-full ${statusBadge.toneClass}`}
+            >
+              <span>{statusBadge.text}</span>
+              {statusBadge.showExtraDelay && (
+                <span className="font-bold">
+                  {`\u00A0· ${formatDelayedText(train.delayMinutes, lang)}`}
+                </span>
+              )}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* DOWN Direction Arrow Sign (Right) */}
-      {isDown && arrowSign}
+      {/* Left Direction Card + Zones Grid (3x2 for 5-6 Zones) + Right Direction Card */}
+      <div
+        style={{
+          paddingLeft: `${cardPadX}px`,
+          paddingRight: `${cardPadX}px`,
+          paddingTop: `${bodyPadY}px`,
+          paddingBottom: `${bodyPadY}px`,
+          gap: `${Math.round(gridGapPx * 1.2)}px`,
+        }}
+        className="flex-1 min-h-0 flex items-stretch"
+      >
+        <SideDirectionCard
+          arrowDirection="left"
+          label={leftSideLabel}
+          isEngine={engineSide === "LEFT"}
+          lang={lang}
+          sideBoxW={sideBoxW}
+          sidePadX={sidePadX}
+          sidePadY={sidePadY}
+          arrowW={arrowW}
+          arrowH={arrowH}
+          labelPx={sideLabelPx}
+          badgePx={engineBadgePx}
+        />
+
+        <div
+          className={`flex-1 min-w-0 min-h-0 grid ${
+            useTwoRows ? "grid-rows-2" : "grid-rows-1"
+          }`}
+          style={{
+            gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
+            gap: `${gridGapPx}px`,
+          }}
+        >
+          {coachZones.map((zone) => (
+            <div
+              key={zone.zoneNumber}
+              className="min-h-0 min-w-0 bg-white border-2 border-[#0B2A5B]/20 rounded-2xl overflow-hidden shadow-xs flex flex-col"
+            >
+              <div className="flex-[0.62] min-h-0 bg-gradient-to-r from-[#091A3A] via-[#102E5C] to-[#174182] px-3 flex items-center justify-center text-center border-b-[3px] border-amber-400">
+                <span
+                  style={{ fontSize: `${zoneTitlePx}px`, lineHeight: 1.15 }}
+                  className="font-black tracking-wider uppercase text-white truncate drop-shadow-sm"
+                >
+                  {lang === "HI" ? `ज़ोन-${zone.zoneNumber}` : `ZONE-${zone.zoneNumber}`}
+                </span>
+              </div>
+
+              <div className="flex-[1.18] min-h-0 bg-gradient-to-b from-white via-white to-slate-50 px-3 flex items-center justify-center overflow-hidden">
+                <div
+                  style={{ fontSize: `${coachTextPx}px`, lineHeight: 1.15 }}
+                  className="flex items-center justify-center flex-nowrap whitespace-nowrap gap-[0.3em] font-extrabold tracking-tight text-slate-900"
+                >
+                  {zone.coaches.map((coach, idx) => (
+                    <span
+                      key={`${zone.zoneNumber}-${coach.label}-${idx}`}
+                      className="inline-flex items-center gap-[0.3em] shrink-0"
+                    >
+                      {idx > 0 && (
+                        <span aria-hidden="true" className="text-sky-600/75 font-bold">
+                          ·
+                        </span>
+                      )}
+                      <span>{coach.label}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <SideDirectionCard
+          arrowDirection="right"
+          label={rightSideLabel}
+          isEngine={engineSide === "RIGHT"}
+          lang={lang}
+          sideBoxW={sideBoxW}
+          sidePadX={sidePadX}
+          sidePadY={sidePadY}
+          arrowW={arrowW}
+          arrowH={arrowH}
+          labelPx={sideLabelPx}
+          badgePx={engineBadgePx}
+        />
+      </div>
     </div>
   );
 }
@@ -513,22 +761,18 @@ export function DisplayBoard({
   );
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [notFoundError, setNotFoundError] = useState<string | null>(initialError);
-  const [cycleStep, setCycleStep] = useState(0);
-  const [tableMetrics, setTableMetrics] = useState<{
-    bodyAvailPx: number;
-    rowHeightPx: number;
-    stripInnerHeightPx: number;
-    stripPadBottomPx: number;
-  }>({
-    bodyAvailPx: 520,
-    rowHeightPx: 76,
-    stripInnerHeightPx: 80,
-    stripPadBottomPx: 14,
+  const [stepIndex, setStepIndex] = useState(0);
+  const [maxListRows, setMaxListRows] = useState(6);
+  const [viewport, setViewport] = useState<ViewportMetrics>({
+    rootW: 1280,
+    rootH: 720,
+    sectionW: 1200,
+    sectionH: 520,
+    headH: 52,
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const tableSectionRef = useRef<HTMLElement>(null);
-  const tableHeadRef = useRef<HTMLTableSectionElement>(null);
-  const lang: Lang = cycleStep % 2 === 0 ? "EN" : "HI";
+  const tableHeadRef = useRef<HTMLDivElement>(null);
   const board = boardSync?.board ?? null;
   const boardReceivedAtMs = boardSync?.receivedAtMs ?? 0;
   const effectiveNowMs = nowMs ?? boardReceivedAtMs;
@@ -584,7 +828,7 @@ export function DisplayBoard({
       if (e.key === "f" || e.key === "F") {
         void toggleFullscreen();
       } else if (e.key === "l" || e.key === "L") {
-        setCycleStep((prev) => prev ^ 1);
+        setStepIndex((prev) => prev ^ 1);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -642,9 +886,12 @@ export function DisplayBoard({
 
     const loadBoard = async () => {
       lastAttemptAtMs = Date.now();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8_000);
       try {
         const res = await fetch(apiUrl(`/api/board${qs}`), {
           cache: "no-store",
+          signal: controller.signal,
         });
         if (res.status === 404) {
           const err = await res.json().catch(() => ({}));
@@ -662,6 +909,8 @@ export function DisplayBoard({
         }
       } catch {
         // SSE or next poll will update when backend is available
+      } finally {
+        clearTimeout(timeoutId);
       }
     };
     if (!initialBoard) {
@@ -831,28 +1080,29 @@ export function DisplayBoard({
 
   useEffect(() => {
     const computeMetrics = () => {
-      const rootH = rootRef.current?.clientHeight || window.innerHeight || 900;
       const rootW = rootRef.current?.clientWidth || window.innerWidth || 1280;
-      const theadH = tableHeadRef.current?.getBoundingClientRect().height || 52;
-      const sectionH = tableSectionRef.current?.clientHeight;
+      const rootH = rootRef.current?.clientHeight || window.innerHeight || 720;
+      const sectionW = tableSectionRef.current?.clientWidth || Math.round(rootW * 0.94);
+      const sectionH = tableSectionRef.current?.clientHeight || Math.round(rootH * 0.78);
+      const headH =
+        tableHeadRef.current?.getBoundingClientRect().height || Math.round(rootH * 0.075);
 
-      if (sectionH && sectionH > theadH) {
-        const bodyAvailPx = Math.max(90, Math.floor(sectionH - theadH - 2));
-        const rowHeightPx = Math.max(58, Math.min(240, Math.round(rootH * 0.105)));
-        const stripInnerHeightPx = Math.max(
-          58,
-          Math.min(220, Math.round(Math.min(rootW * 0.085, rootH * 0.115)))
-        );
-        const stripPadBottomPx = Math.max(10, Math.min(28, Math.round(rootH * 0.015)));
-        setTableMetrics((prev) =>
-          prev.bodyAvailPx === bodyAvailPx &&
-            prev.rowHeightPx === rowHeightPx &&
-            prev.stripInnerHeightPx === stripInnerHeightPx &&
-            prev.stripPadBottomPx === stripPadBottomPx
-            ? prev
-            : { bodyAvailPx, rowHeightPx, stripInnerHeightPx, stripPadBottomPx }
-        );
+      if (sectionH > headH) {
+        const bodyAvailPx = Math.max(90, Math.floor(sectionH - headH - 2));
+        const minRowPx = Math.max(58, Math.round(rootH * 0.105));
+        const nextMaxRows = Math.max(2, Math.floor(bodyAvailPx / minRowPx));
+        setMaxListRows((prev) => (prev === nextMaxRows ? prev : nextMaxRows));
       }
+
+      setViewport((prev) =>
+        prev.rootW === rootW &&
+        prev.rootH === rootH &&
+        prev.sectionW === sectionW &&
+        prev.sectionH === sectionH &&
+        prev.headH === headH
+          ? prev
+          : { rootW, rootH, sectionW, sectionH, headH }
+      );
     };
 
     computeMetrics();
@@ -873,35 +1123,84 @@ export function DisplayBoard({
   }, []);
 
   const allUpcomingTrains = board?.upcomingTrains ?? [];
-  const expandedTrainNos = new Set(
-    allUpcomingTrains
-      .filter((tr) => canExpandTrainGuidance(tr, board, boardReceivedAtMs, effectiveNowMs))
-      .map((tr) => tr.trainNo.trim())
+  const rawListPages = chunkItems(allUpcomingTrains, maxListRows);
+  const listPages = rawListPages.length > 0 ? rawListPages : [[]];
+  const guidanceTrains = allUpcomingTrains.filter((tr) =>
+    canExpandTrainGuidance(tr, board, boardReceivedAtMs, effectiveNowMs)
   );
-  const stripBlockHeightPx =
-    tableMetrics.stripInnerHeightPx + tableMetrics.stripPadBottomPx;
-  const packedPages = packDisplayPages(
-    allUpcomingTrains,
-    expandedTrainNos,
-    tableMetrics.bodyAvailPx,
-    tableMetrics.rowHeightPx,
-    stripBlockHeightPx
-  );
-  const listPageCount = Math.max(1, packedPages.length);
-  const langIntervalSec = Math.max(3, board?.languageIntervalSeconds ?? 8);
-  const totalCycleSteps = listPageCount * 2;
+  const zonePages = chunkItems(guidanceTrains, ZONE_TRAINS_PER_PAGE);
+
+  const listLangMs = Math.max(3, board?.languageIntervalSeconds ?? 8) * 1000;
+  const steps: Array<{
+    phase: "LIST" | "ZONE";
+    pageIdx: number;
+    lang: Lang;
+    durationMs: number;
+  }> = [
+    ...listPages.flatMap((_, pageIdx) => [
+      { phase: "LIST" as const, pageIdx, lang: "EN" as const, durationMs: listLangMs },
+      { phase: "LIST" as const, pageIdx, lang: "HI" as const, durationMs: listLangMs },
+    ]),
+    ...zonePages.flatMap((_, pageIdx) => [
+      {
+        phase: "ZONE" as const,
+        pageIdx,
+        lang: "EN" as const,
+        durationMs: ZONE_LANG_STEP_MS,
+      },
+      {
+        phase: "ZONE" as const,
+        pageIdx,
+        lang: "HI" as const,
+        durationMs: ZONE_LANG_STEP_MS,
+      },
+    ]),
+  ];
+
+  const totalSteps = Math.max(1, steps.length);
+  const activeStep = steps[stepIndex % totalSteps];
+  const lang: Lang = activeStep.lang;
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setCycleStep((prev) => (prev + 1) % totalCycleSteps);
-    }, langIntervalSec * 1000);
-    return () => clearInterval(id);
-  }, [langIntervalSec, totalCycleSteps]);
+    const id = setTimeout(() => {
+      setStepIndex((prev) => (prev + 1) % totalSteps);
+    }, activeStep.durationMs);
+    return () => clearTimeout(id);
+  }, [stepIndex, activeStep.durationMs, totalSteps]);
 
-  const currentListPage = Math.floor(cycleStep / 2) % listPageCount;
-  const visibleTrains = packedPages[currentListPage] ?? [];
-  const hasVisibleGuidance = visibleTrains.some((tr) =>
-    expandedTrainNos.has(tr.trainNo.trim())
+  const visibleListTrains =
+    activeStep.phase === "LIST" ? (listPages[activeStep.pageIdx] ?? []) : [];
+  const visibleZoneTrains =
+    activeStep.phase === "ZONE" ? (zonePages[activeStep.pageIdx] ?? []) : [];
+  const isSparseList = visibleListTrains.length > 0 && visibleListTrains.length <= 2;
+
+  const pageHeaderTitlePx = Math.round(
+    Math.max(20, Math.min(viewport.rootW * 0.032, viewport.rootH * 0.05))
+  );
+  const pageHeaderSubPx = Math.round(
+    Math.max(14, Math.min(viewport.rootW * 0.019, viewport.rootH * 0.03))
+  );
+  const listHeadTextPx = Math.round(
+    Math.max(14, Math.min(viewport.rootW * 0.017, viewport.rootH * 0.026))
+  );
+  const listBodyAvailH = Math.max(120, viewport.sectionH - viewport.headH - 2);
+  const naturalListRowH = Math.floor(listBodyAvailH / Math.max(1, visibleListTrains.length));
+  const listRowPx = isSparseList
+    ? Math.max(68, Math.min(naturalListRowH, Math.round(listBodyAvailH * 0.24)))
+    : Math.max(58, naturalListRowH);
+  const listCellPx = Math.round(
+    Math.max(
+      18,
+      Math.min(
+        listRowPx * 0.44,
+        viewport.sectionW * (isSparseList ? 0.031 : 0.025)
+      )
+    )
+  );
+  const listPfPx = Math.round(listCellPx * 0.92);
+  const listStatusPx = Math.round(listCellPx * 0.85);
+  const footerTextPx = Math.round(
+    Math.max(14, Math.min(viewport.rootW * 0.018, viewport.rootH * 0.028))
   );
 
   const stationLabel = board?.station
@@ -956,13 +1255,19 @@ export function DisplayBoard({
       className="relative h-dvh w-screen overflow-hidden bg-[#F4F6F9] text-slate-900 flex flex-col px-[clamp(0.75rem,3vw,6rem)] py-[clamp(0.6rem,1.8vh,2.5rem)] gap-[clamp(0.5rem,1.5vh,2rem)] select-none"
     >
       {/* 1. OFFICIAL DASHBOARD-THEMED HEADER (AUTO-ALTERNATING EN / HI) */}
-      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-[clamp(0.75rem,2vw,3.5rem)] py-[clamp(0.7rem,1.8vh,2.8rem)] text-center shadow-sm border border-[#1a3357]">
-        <h1 className="text-[clamp(1.25rem,min(3.5vw,4.8vh),7rem)] font-bold tracking-wide text-white leading-[1.25]">
+      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-[clamp(0.75rem,2vw,3.5rem)] py-[clamp(0.6rem,1.6vh,2.6rem)] text-center shadow-sm border border-[#1a3357]">
+        <h1
+          style={{ fontSize: `${pageHeaderTitlePx}px`, lineHeight: 1.2 }}
+          className="font-bold tracking-wide text-white"
+        >
           {lang === "HI"
             ? "यात्री सूचना एवं कोच मार्गदर्शन"
             : "PASSENGER INFORMATION & COACH GUIDANCE"}
         </h1>
-        <div className="mt-[clamp(0.25rem,0.55vh,0.9rem)] flex items-center justify-center gap-2 text-[clamp(0.88rem,min(2.15vw,2.9vh),4.25rem)] tracking-[0.1em] uppercase leading-[1.35]">
+        <div
+          style={{ fontSize: `${pageHeaderSubPx}px`, lineHeight: 1.3 }}
+          className="mt-[clamp(0.2rem,0.5vh,0.85rem)] flex items-center justify-center gap-2 tracking-[0.1em] uppercase"
+        >
           <span className="font-bold text-sky-300">{stationLabel}</span>
           <span className="text-slate-500">·</span>
           <span className="font-medium text-slate-200">
@@ -973,145 +1278,151 @@ export function DisplayBoard({
         </div>
       </header>
 
-      {/* 2. UNIFIED 4-COLUMN UPCOMING TRAINS TABLE WITH INLINE EXPANDABLE COACH ZONES */}
+      {/* 2. TWO-PHASE MAIN DISPLAY (PHASE 1: FULL-HEIGHT TRAIN LIST -> PHASE 2: SEPARATE ZONE SCREENS) */}
       <section
         ref={tableSectionRef}
         className="flex-1 min-h-0 flex flex-col transition-all duration-300"
       >
-        <div className="max-h-full bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
-          <table className="w-full table-fixed border-collapse text-left">
-            <thead ref={tableHeadRef}>
-              <tr className="bg-slate-100 border-b-2 border-slate-300 text-black font-bold tracking-wider uppercase leading-[1.3] text-[clamp(0.92rem,min(2vw,2.9vh),4.4rem)]">
-                <th className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] font-bold w-[42%]">
-                  {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
-                </th>
-                <th className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.45rem,1.15vw,2.2rem)] font-bold w-[17%]">
-                  {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
-                </th>
-                <th className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.4rem,1.05vw,2rem)] font-bold text-center w-[13%]">
-                  {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
-                </th>
-                <th className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] font-bold text-right w-[28%]">
-                  {lang === "HI" ? "स्थिति" : "STATUS"}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleTrains.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={4}
-                    className="text-center text-slate-600 font-medium py-[clamp(2.5rem,6vh,8rem)] text-[clamp(1.2rem,min(2.6vw,3.5vh),5rem)]"
-                  >
-                    {!board
-                      ? lang === "HI"
-                        ? "गाड़ियों की जानकारी लोड हो रही है..."
-                        : "Loading live train data..."
-                      : lang === "HI"
-                        ? "कोई आगामी गाड़ी नहीं मिली"
-                        : "No upcoming trains found"}
-                  </td>
-                </tr>
+        {activeStep.phase === "ZONE" && visibleZoneTrains.length > 0 ? (
+          <div
+            style={{ gap: `${Math.round(Math.max(10, viewport.rootH * 0.016))}px` }}
+            className={`flex-1 min-h-0 grid ${
+              visibleZoneTrains.length === 1 ? "grid-rows-1" : "grid-rows-2"
+            }`}
+          >
+            {visibleZoneTrains.map((tr) => (
+              <TrainZoneCard
+                key={tr.trainNo}
+                train={tr}
+                station={board?.station}
+                lang={lang}
+                isSingle={visibleZoneTrains.length === 1}
+                viewport={viewport}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
+            <div
+              ref={tableHeadRef}
+              style={{ fontSize: `${listHeadTextPx}px`, lineHeight: 1.3 }}
+              className="shrink-0 bg-slate-100 border-b-2 border-slate-300 text-black font-bold tracking-wider uppercase flex items-center"
+            >
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] w-[42%]">
+                {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
+              </div>
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.45rem,1.15vw,2.2rem)] w-[17%]">
+                {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
+              </div>
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.4rem,1.05vw,2rem)] text-center w-[13%]">
+                {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
+              </div>
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] text-right w-[28%]">
+                {lang === "HI" ? "स्थिति" : "STATUS"}
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col justify-start">
+              {visibleListTrains.length === 0 ? (
+                <div
+                  style={{ fontSize: `${Math.round(Math.max(20, viewport.rootW * 0.025))}px` }}
+                  className="flex-1 min-h-0 flex items-center justify-center text-center text-slate-600 font-medium px-6"
+                >
+                  {!board
+                    ? lang === "HI"
+                      ? "गाड़ियों की जानकारी लोड हो रही है..."
+                      : "Loading live train data..."
+                    : lang === "HI"
+                      ? "कोई आगामी गाड़ी नहीं मिली"
+                      : "No upcoming trains found"}
+                </div>
               ) : (
-                visibleTrains.map((tr, trainIdx) => {
+                visibleListTrains.map((tr, trainIdx) => {
                   const statusBadge = formatStatusLabel(tr, lang);
                   const platformLabel = formatPlatformBadge(tr.platform, tr.cancelled);
-                  const isExpanded = expandedTrainNos.has(tr.trainNo.trim());
                   const rowBgClass = trainIdx % 2 === 1 ? "bg-slate-50/75" : "bg-white";
-                  const dividerClass = trainIdx > 0 ? "border-t border-slate-200" : "";
-                  const rowPad = "py-[clamp(0.45rem,1.1vh,1.75rem)]";
-                  const cellTextClass = "text-[clamp(1.2rem,min(2.85vw,4.35vh),6.75rem)]";
-                  const pfTextClass =
-                    "px-[clamp(0.8rem,min(1.5vw,2.2vh),3.2rem)] py-[clamp(0.24rem,0.55vh,1.15rem)] text-[clamp(1.12rem,min(2.55vw,3.95vh),6.1rem)]";
-                  const statusClass = "text-[clamp(0.95rem,min(1.85vw,3.35vh),5.1rem)]";
 
                   return (
-                    <Fragment key={tr.trainNo}>
-                      <tr
-                        style={{ height: `${tableMetrics.rowHeightPx}px` }}
-                        className={`${rowBgClass} ${dividerClass}`}
+                    <div
+                      key={tr.trainNo}
+                      style={{ height: `${listRowPx}px` }}
+                      className={`shrink-0 border-b border-slate-200 flex items-center ${rowBgClass}`}
+                    >
+                      <div className="w-[42%] px-[clamp(0.75rem,1.75vw,3.4rem)] min-w-0">
+                        <div className="flex items-center gap-[clamp(0.45rem,1.1vw,2rem)] min-w-0">
+                          <span
+                            style={{ fontSize: `${listCellPx}px`, lineHeight: 1.2 }}
+                            className="font-mono font-extrabold text-[#0B2A5B] tabular-nums shrink-0"
+                          >
+                            {tr.trainNo}
+                          </span>
+                          <span
+                            style={{ fontSize: `${listCellPx}px`, lineHeight: 1.25 }}
+                            className="truncate font-semibold text-black py-0.5"
+                          >
+                            {lang === "HI" ? getHindiTrainName(tr) : tr.trainName}
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        style={{ fontSize: `${listCellPx}px`, lineHeight: 1.2 }}
+                        className="w-[17%] font-mono font-bold text-black tabular-nums px-[clamp(0.45rem,1.15vw,2.2rem)] whitespace-nowrap"
                       >
-                        <td className={`${rowPad} px-[clamp(0.6rem,1.5vw,3rem)]`}>
-                          <div className="flex items-center gap-[clamp(0.45rem,1.1vw,2rem)] min-w-0">
-                            <span
-                              className={`font-mono font-extrabold text-[#0B2A5B] tabular-nums leading-[1.25] shrink-0 ${cellTextClass}`}
-                            >
-                              {tr.trainNo}
-                            </span>
-                            <span
-                              className={`truncate font-semibold text-black leading-[1.3] py-0.5 ${cellTextClass}`}
-                            >
-                              {lang === "HI" ? getHindiTrainName(tr) : tr.trainName}
-                            </span>
-                          </div>
-                        </td>
-                        <td
-                          className={`font-mono font-bold text-black tabular-nums leading-[1.25] ${rowPad} px-[clamp(0.4rem,1vw,2rem)] whitespace-nowrap ${cellTextClass}`}
+                        {tr.cancelled ? tr.scheduledArrival : tr.expectedArrival}
+                      </div>
+                      <div className="w-[13%] text-center px-[clamp(0.4rem,1.05vw,2rem)]">
+                        {platformLabel === "-" ? (
+                          <span
+                            style={{ fontSize: `${listCellPx}px`, lineHeight: 1.15 }}
+                            className="inline-block font-mono font-bold text-slate-400"
+                          >
+                            -
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: `${listPfPx}px`,
+                              lineHeight: 1.15,
+                              paddingLeft: `${Math.round(listPfPx * 0.5)}px`,
+                              paddingRight: `${Math.round(listPfPx * 0.5)}px`,
+                              paddingTop: `${Math.round(listPfPx * 0.14)}px`,
+                              paddingBottom: `${Math.round(listPfPx * 0.14)}px`,
+                            }}
+                            className="inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B]"
+                          >
+                            {platformLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="w-[28%] text-right px-[clamp(0.75rem,1.75vw,3.4rem)]">
+                        <span
+                          style={{ fontSize: `${listStatusPx}px`, lineHeight: 1.2 }}
+                          className={`inline-flex items-center justify-end whitespace-nowrap max-w-full ${statusBadge.toneClass}`}
                         >
-                          {tr.cancelled ? tr.scheduledArrival : tr.expectedArrival}
-                        </td>
-                        <td
-                          className={`text-center leading-[1.25] ${rowPad} px-[clamp(0.35rem,0.9vw,1.8rem)]`}
-                        >
-                          {platformLabel === "-" ? (
-                            <span
-                              className={`inline-block font-mono font-bold text-slate-400 leading-[1.2] ${cellTextClass}`}
-                            >
-                              -
-                            </span>
-                          ) : (
-                            <span
-                              className={`inline-block font-mono font-bold text-white tabular-nums rounded-lg bg-[#0B2A5B] leading-[1.2] ${pfTextClass}`}
-                            >
-                              {platformLabel}
+                          <span>{statusBadge.text}</span>
+                          {statusBadge.showExtraDelay && (
+                            <span className="font-bold">
+                              {`\u00A0· ${formatDelayedText(tr.delayMinutes, lang)}`}
                             </span>
                           )}
-                        </td>
-                        <td
-                          className={`text-right leading-[1.25] ${rowPad} px-[clamp(0.6rem,1.5vw,3rem)]`}
-                        >
-                          <span
-                            className={`inline-flex items-center justify-end whitespace-nowrap max-w-full leading-[1.25] ${statusClass} ${statusBadge.toneClass}`}
-                          >
-                            <span>{statusBadge.text}</span>
-                            {statusBadge.showExtraDelay && (
-                              <span className="font-bold">
-                                {`\u00A0· ${formatDelayedText(tr.delayMinutes, lang)}`}
-                              </span>
-                            )}
-                          </span>
-                        </td>
-                      </tr>
-
-                      {isExpanded && (
-                        <tr className={rowBgClass}>
-                          <td
-                            colSpan={4}
-                            style={{ paddingBottom: `${tableMetrics.stripPadBottomPx}px` }}
-                            className="px-[clamp(0.6rem,1.5vw,3rem)] pt-0"
-                          >
-                            <InlineCoachZoneStrip
-                              train={tr}
-                              station={board?.station}
-                              lang={lang}
-                              stripInnerHeightPx={tableMetrics.stripInnerHeightPx}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
+                        </span>
+                      </div>
+                    </div>
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. CENTERED FOOTER */}
-      {(hasVisibleGuidance || board?.announcementText?.trim()) && (
+      {(activeStep.phase === "ZONE" || Boolean(board?.announcementText?.trim())) && (
         <footer className="shrink-0 text-center">
-          <p className="text-[clamp(1rem,min(2vw,2.6vh),3.5rem)] font-medium text-slate-700 leading-[1.35]">
+          <p
+            style={{ fontSize: `${footerTextPx}px`, lineHeight: 1.3 }}
+            className="font-medium text-slate-700"
+          >
             {board?.announcementText?.trim()
               ? board.announcementText
               : lang === "HI"

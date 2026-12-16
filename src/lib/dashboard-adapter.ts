@@ -136,6 +136,28 @@ export function formatDelayHoursMinutes(delayMinutes: number): string {
   return `${safeMin}m`;
 }
 
+export const DEFAULT_ZONE_TIMING_MINUTES = 30;
+
+export const ZONE_TIMING_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 10, label: "10 min" },
+  { value: 15, label: "15 min" },
+  { value: 20, label: "20 min" },
+  { value: 30, label: "30 min (Default)" },
+  { value: 45, label: "45 min" },
+  { value: 60, label: "60 min" },
+  { value: 90, label: "90 min" },
+  { value: 120, label: "2 hr" },
+  { value: 180, label: "3 hr" },
+  { value: 240, label: "4 hr" },
+];
+
+export function formatZoneTimingLabel(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) {
+    return `${minutes / 60} hr`;
+  }
+  return `${minutes} min`;
+}
+
 export function getTrainArrivalStatusBadge(tr: {
   cancelled?: boolean;
   liveStatus?: string;
