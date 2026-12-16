@@ -17,7 +17,7 @@ import type {
 type Lang = "EN" | "HI";
 
 const COACHES_PER_ZONE = 4;
-const GUIDANCE_WINDOW_MIN = 30;
+const GUIDANCE_WINDOW_MIN = 120;
 const PAST_EXPECTED_GRACE_MIN = 15;
 const BOARD_TICK_MS = 15_000;
 const BOARD_POLL_DISCONNECTED_MS = 30_000;
@@ -186,8 +186,8 @@ function buildCoachZones(
 
   const engineFirstCoaches =
     rawCoaches.length > 1 &&
-    isEngineCoach(rawCoaches[rawCoaches.length - 1]) &&
-    !isEngineCoach(rawCoaches[0])
+      isEngineCoach(rawCoaches[rawCoaches.length - 1]) &&
+      !isEngineCoach(rawCoaches[0])
       ? [...rawCoaches].reverse()
       : rawCoaches;
 
@@ -234,9 +234,9 @@ function getDestinationLabel(
   if (train.destName || train.dest) {
     return lang === "HI"
       ? getHindiStationName({
-          code: train.dest,
-          name: train.destName || train.dest,
-        })
+        code: train.dest,
+        name: train.destName || train.dest,
+      })
       : (train.destName || train.dest).toUpperCase();
   }
   const towards =
@@ -264,9 +264,9 @@ function getDirectionArrowLabel(
     const cleanedDest = cleanName(train.destName || train.dest) || train.dest;
     return lang === "HI"
       ? getHindiStationName({
-          code: train.dest,
-          name: cleanedDest,
-        })
+        code: train.dest,
+        name: cleanedDest,
+      })
       : cleanedDest.toUpperCase();
   }
 
@@ -434,15 +434,14 @@ function InlineCoachZoneStrip({
             {/* Highlighted Zone Banner */}
             <div className="flex-[1.15] min-h-0 bg-gradient-to-r from-[#0A192F] via-[#102E5C] to-[#17407D] px-1.5 flex items-center justify-center text-center border-b-2 border-amber-400">
               <span
-                className={`font-black tracking-wider uppercase text-white leading-[1.3] py-0.5 truncate drop-shadow-sm ${
-                  coachZones.length >= 9
+                className={`font-black tracking-wider uppercase text-white leading-[1.3] py-0.5 truncate drop-shadow-sm ${coachZones.length >= 9
                     ? "text-[clamp(0.75rem,min(1.25vw,2vh),3rem)]"
                     : coachZones.length >= 7
                       ? "text-[clamp(0.88rem,min(1.55vw,2.35vh),3.5rem)]"
                       : coachZones.length >= 5
                         ? "text-[clamp(0.98rem,min(1.85vw,2.7vh),4rem)]"
                         : "text-[clamp(1.08rem,min(2.3vw,2.95vh),4.6rem)]"
-                }`}
+                  }`}
               >
                 {lang === "HI" ? `ज़ोन-${zone.zoneNumber}` : `ZONE-${zone.zoneNumber}`}
               </span>
@@ -450,15 +449,14 @@ function InlineCoachZoneStrip({
 
             {/* Coaches in One Line */}
             <div
-              className={`flex-1 min-h-0 bg-gradient-to-b from-white to-slate-50 px-1.5 flex items-center justify-center flex-nowrap whitespace-nowrap gap-[clamp(0.12rem,0.3vw,0.7rem)] font-bold tracking-tight text-slate-800 leading-none overflow-hidden ${
-                coachZones.length >= 9
+              className={`flex-1 min-h-0 bg-gradient-to-b from-white to-slate-50 px-1.5 flex items-center justify-center flex-nowrap whitespace-nowrap gap-[clamp(0.12rem,0.3vw,0.7rem)] font-bold tracking-tight text-slate-800 leading-none overflow-hidden ${coachZones.length >= 9
                   ? "text-[clamp(0.6rem,min(0.95vw,1.6vh),2.4rem)]"
                   : coachZones.length >= 7
                     ? "text-[clamp(0.7rem,min(1.15vw,1.9vh),2.8rem)]"
                     : coachZones.length >= 5
                       ? "text-[clamp(0.78rem,min(1.35vw,2.15vh),3.2rem)]"
                       : "text-[clamp(0.88rem,min(1.65vw,2.45vh),3.8rem)]"
-              }`}
+                }`}
             >
               {zone.coaches.map((coach, idx) => (
                 <span
@@ -508,9 +506,9 @@ export function DisplayBoard({
   } | null>(() =>
     initialBoard
       ? {
-          board: initialBoard,
-          receivedAtMs: Date.parse(initialBoard.generatedAt) || 0,
-        }
+        board: initialBoard,
+        receivedAtMs: Date.parse(initialBoard.generatedAt) || 0,
+      }
       : null
   );
   const [nowMs, setNowMs] = useState<number | null>(null);
@@ -560,7 +558,7 @@ export function DisplayBoard({
   }, []);
 
   useEffect(() => {
-    let cleanupListeners = () => {};
+    let cleanupListeners = () => { };
 
     const attachGestureFallback = () => {
       const onFirstInteraction = () => {
@@ -654,7 +652,7 @@ export function DisplayBoard({
             setBoardSync(null);
             setNotFoundError(
               err.error ||
-                `Station ${stationCode?.toUpperCase()} is not configured`
+              `Station ${stationCode?.toUpperCase()} is not configured`
             );
           }
           return;
@@ -848,9 +846,9 @@ export function DisplayBoard({
         const stripPadBottomPx = Math.max(10, Math.min(28, Math.round(rootH * 0.015)));
         setTableMetrics((prev) =>
           prev.bodyAvailPx === bodyAvailPx &&
-          prev.rowHeightPx === rowHeightPx &&
-          prev.stripInnerHeightPx === stripInnerHeightPx &&
-          prev.stripPadBottomPx === stripPadBottomPx
+            prev.rowHeightPx === rowHeightPx &&
+            prev.stripInnerHeightPx === stripInnerHeightPx &&
+            prev.stripPadBottomPx === stripPadBottomPx
             ? prev
             : { bodyAvailPx, rowHeightPx, stripInnerHeightPx, stripPadBottomPx }
         );
