@@ -1,13 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import { useParams } from "next/navigation";
 import { apiUrl } from "@/lib/legacy-api";
 import {
   getHindiStationName,
   getHindiTrainName,
-  getHindiZoneLabel,
 } from "@/lib/hindi-train-name";
 import type {
   DisplayBoardState,
@@ -18,9 +16,10 @@ import type {
 type Lang = "EN" | "HI";
 
 const COACHES_PER_ZONE = 4;
+const FIXED_ZONE_COUNT = 6;
 const DEFAULT_GUIDANCE_WINDOW_MIN = 30;
 const PAST_EXPECTED_GRACE_MIN = 15;
-const ZONE_TRAINS_PER_PAGE = 2;
+const ZONE_TRAINS_PER_PAGE = 1;
 const ZONE_PAGE_DURATION_MS = 15_000;
 const ZONE_LANG_STEP_MS = ZONE_PAGE_DURATION_MS / 2;
 const BOARD_TICK_MS = 15_000;
@@ -186,20 +185,38 @@ function buildCoachZones(
   }));
 }
 
-function formatCorridorEndLabel(
-  rawLabel: string | undefined,
-  fallbackEn: string,
-  lang: Lang
-): string {
-  const cleaned = (rawLabel || fallbackEn)
-    .replace(/^(engine\s+towards|towards|to)\s+/i, "")
-    .replace(/\s*\([^)]*\)\s*$/, "")
-    .trim();
-  const safe =
-    !cleaned || /^(up|down|left|right|up side|down side)$/i.test(cleaned)
-      ? fallbackEn
-      : cleaned;
-  return lang === "HI" ? getHindiStationName({ name: safe }) : safe.toUpperCase();
+/**
+ * Always project passenger coaches into 6 fixed platform zones (Zone 1..6),
+ * padding missing coach slots and empty zones with null placeholders (`-`).
+ */
+function buildFixedSixZones(
+  train: TrainBoardItem
+): { zoneNumber: number; slots: Array<MappedCoach | null>; cols: number }[] {
+  const rawCoaches =
+    train.mappedCoaches && train.mappedCoaches.length > 0
+      ? train.mappedCoaches
+      : train.zones.flatMap((z) => z.coaches);
+
+  const passengerCoaches = rawCoaches.filter((c) => !isEngineCoach(c));
+  const perZone = Math.max(
+    COACHES_PER_ZONE,
+    Math.ceil(passengerCoaches.length / FIXED_ZONE_COUNT)
+  );
+  const cols = Math.max(2, Math.ceil(perZone / 2));
+  const slotCount = cols * 2;
+
+  return Array.from({ length: FIXED_ZONE_COUNT }, (_, zoneIdx) => {
+    const slice = passengerCoaches.slice(zoneIdx * perZone, (zoneIdx + 1) * perZone);
+    const slots: Array<MappedCoach | null> = slice.slice(0, slotCount);
+    while (slots.length < slotCount) {
+      slots.push(null);
+    }
+    return {
+      zoneNumber: zoneIdx + 1,
+      slots,
+      cols,
+    };
+  });
 }
 
 function getEngineSide(
@@ -326,206 +343,239 @@ interface ViewportMetrics {
   sectionW: number;
   sectionH: number;
   headH: number;
+  measured?: boolean;
 }
 
-function SideDirectionCard({
-  arrowDirection,
-  label,
-  isEngine,
-  lang,
-  sideBoxW,
-  sidePadX,
-  sidePadY,
-  arrowW,
-  arrowH,
-  labelPx,
-  badgePx,
-}: {
-  arrowDirection: "left" | "right";
-  label: string;
-  isEngine: boolean;
-  lang: Lang;
-  sideBoxW: number;
-  sidePadX: number;
-  sidePadY: number;
-  arrowW: number;
-  arrowH: number;
-  labelPx: number;
-  badgePx: number;
-}) {
-  const keepSingleLine =
-    !label.trim().includes(" ") || label.trim().length <= 10;
+let cachedCoachMeasureCtx: CanvasRenderingContext2D | null | undefined;
+let cachedCoachFontFamily = "";
+const coachEmWidthCache = new Map<string, number>();
 
-  return (
-    <div className="shrink-0 self-end flex items-center justify-center">
-      <div
-        style={{ width: `${sideBoxW}px` }}
-        className={`rounded-2xl overflow-hidden flex flex-col transition-all ${
-          isEngine
-            ? "border-2 border-[#0B2A5B] bg-gradient-to-b from-amber-50/60 via-white to-white shadow-md"
-            : "border-2 border-slate-300/90 bg-gradient-to-b from-white via-white to-slate-100/80 shadow-xs"
-        }`}
-      >
-        {isEngine ? (
-          <div
-            style={{
-              fontSize: `${badgePx}px`,
-              lineHeight: 1.15,
-              paddingTop: `${Math.max(4, Math.round(badgePx * 0.34))}px`,
-              paddingBottom: `${Math.max(4, Math.round(badgePx * 0.34))}px`,
-            }}
-            className="bg-gradient-to-r from-[#091A3A] via-[#102E5C] to-[#174182] border-b-2 border-amber-400 text-amber-300 font-black tracking-widest uppercase text-center"
-          >
-            {lang === "HI" ? "इंजन" : "ENGINE"}
-          </div>
-        ) : (
-          <div className="h-[3px] bg-gradient-to-r from-slate-300 via-slate-400/80 to-slate-300" />
-        )}
+/**
+ * Measure rendered width in em units for a single coach code using offscreen
+ * canvas post-mount or deterministic fallback metrics during SSR hydration.
+ */
+function getCoachLabelEmWidth(label: string, useCanvas: boolean): number {
+  const fallbackEm = Math.max(1.2, label.length * 0.68);
+  if (!useCanvas || typeof document === "undefined") {
+    return fallbackEm;
+  }
 
-        <div
-          style={{
-            paddingLeft: `${sidePadX}px`,
-            paddingRight: `${sidePadX}px`,
-            paddingTop: `${sidePadY}px`,
-            paddingBottom: `${sidePadY}px`,
-            gap: `${Math.max(5, Math.round(labelPx * 0.3))}px`,
-          }}
-          className="flex flex-col items-center justify-center text-center"
-        >
-          <span
-            style={{ fontSize: `${labelPx}px`, lineHeight: 1.15 }}
-            className={`font-black tracking-wide uppercase max-w-full ${
-              keepSingleLine ? "whitespace-nowrap" : "break-normal"
-            } ${isEngine ? "text-[#0B2A5B]" : "text-slate-800"}`}
-          >
-            {label}
-          </span>
-          <span
-            style={{
-              paddingLeft: `${Math.max(8, Math.round(arrowW * 0.28))}px`,
-              paddingRight: `${Math.max(8, Math.round(arrowW * 0.28))}px`,
-              paddingTop: `${Math.max(3, Math.round(arrowH * 0.18))}px`,
-              paddingBottom: `${Math.max(3, Math.round(arrowH * 0.18))}px`,
-            }}
-            className={`inline-flex items-center justify-center rounded-full ${
-              isEngine ? "bg-[#0B2A5B]/10" : "bg-slate-200/75"
-            }`}
-          >
-            <DirectionArrowIcon
-              direction={arrowDirection}
-              className={isEngine ? "text-[#0B2A5B] shrink-0" : "text-slate-700 shrink-0"}
-              style={{ width: `${arrowW}px`, height: `${arrowH}px` }}
-            />
-          </span>
-        </div>
-      </div>
-    </div>
-  );
+  if (cachedCoachMeasureCtx === undefined) {
+    const canvas = document.createElement("canvas");
+    cachedCoachMeasureCtx = canvas.getContext("2d");
+    const bodyFont = window.getComputedStyle(document.body).fontFamily;
+    cachedCoachFontFamily =
+      bodyFont ||
+      'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+  }
+
+  const cacheKey = `${cachedCoachFontFamily}|${label}`;
+  const cached = coachEmWidthCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let em = fallbackEm;
+  if (cachedCoachMeasureCtx) {
+    cachedCoachMeasureCtx.font = `800 100px ${cachedCoachFontFamily}`;
+    const rawEm = cachedCoachMeasureCtx.measureText(label).width / 100;
+    em = Math.max(0.8, rawEm * 1.04);
+  }
+
+  if (coachEmWidthCache.size > 500) {
+    coachEmWidthCache.clear();
+  }
+  coachEmWidthCache.set(cacheKey, em);
+  return em;
+}
+
+function formatIstClockTime(ms: number | null): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return "--:--:--";
+  const ist = new Date(ms + 5.5 * 60 * 60 * 1000);
+  const hh = String(ist.getUTCHours()).padStart(2, "0");
+  const mm = String(ist.getUTCMinutes()).padStart(2, "0");
+  const ss = String(ist.getUTCSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function computeClientBoardSignature(state: DisplayBoardState): string {
+  return JSON.stringify({
+    dataUpdatedAt: state.dataUpdatedAt ?? null,
+    mode: state.mode,
+    displayEnabled: state.displayEnabled ?? true,
+    coachGuidanceEnabled: state.coachGuidanceEnabled ?? true,
+    coachGuidanceWindowMinutes: state.coachGuidanceWindowMinutes ?? DEFAULT_GUIDANCE_WINDOW_MIN,
+    hiddenCoachTrains: state.hiddenCoachTrains ?? [],
+    reloadToken: state.reloadToken ?? "",
+    windowMode: state.windowMode,
+    languageIntervalSeconds: state.languageIntervalSeconds,
+    announcementText: state.announcementText,
+    isPreviewFallback: state.isPreviewFallback,
+    station: state.station,
+    upcoming: state.upcomingTrains.map((t) => [
+      t.trainNo,
+      t.trainName,
+      t.trainNameHindi,
+      t.expectedArrival,
+      t.scheduledArrival,
+      t.delayMinutes,
+      t.platform,
+      t.cancelled,
+      t.liveStatus,
+      t.direction,
+      t.coachSource,
+      t.mappedCoaches.map((c) => c.label),
+    ]),
+    priority: state.priorityTrains.map((t) => t.trainNo),
+  });
 }
 
 function TrainZoneCard({
   train,
   station,
   lang,
-  isSingle,
   viewport,
 }: {
   train: TrainBoardItem;
   station: DisplayBoardState["station"] | undefined;
   lang: Lang;
-  isSingle: boolean;
   viewport: ViewportMetrics;
 }) {
-  const coachZones = buildCoachZones(train);
-  const leftSideLabel = formatCorridorEndLabel(station?.leftEndLabel, "HWH END", lang);
-  const rightSideLabel = formatCorridorEndLabel(station?.rightEndLabel, "BSP END", lang);
+  const fixedZones = buildFixedSixZones(train);
+  const leftZones = fixedZones.slice(0, 3);
+  const rightZones = fixedZones.slice(3, 6);
   const engineSide = getEngineSide(train, station);
   const statusBadge = formatStatusLabel(train, lang);
   const platformLabel = formatPlatformBadge(train.platform, train.cancelled);
 
-  const totalZones = coachZones.length;
-  const useTwoRows = totalZones > 4;
-  const gridCols = useTwoRows ? Math.ceil(totalZones / 2) : Math.max(1, totalZones);
-  const gridRows = useTwoRows ? 2 : 1;
-
-  const sectionGapPx = Math.round(Math.max(10, viewport.rootH * 0.016));
-  const cardH = isSingle
-    ? viewport.sectionH
-    : Math.max(160, (viewport.sectionH - sectionGapPx) / 2);
+  const cardH = Math.max(240, viewport.sectionH);
   const cardW = Math.max(320, viewport.sectionW);
 
   const headingRowH = Math.round(
-    Math.max(24, Math.min(cardH * (isSingle ? 0.068 : 0.115), viewport.rootH * 0.048))
+    Math.max(28, Math.min(cardH * 0.072, viewport.rootH * 0.052))
   );
   const valueRowH = Math.round(
-    Math.max(40, Math.min(cardH * (isSingle ? 0.115 : 0.175), viewport.rootH * 0.088))
+    Math.max(46, Math.min(cardH * 0.125, viewport.rootH * 0.095))
   );
-  const headerH = headingRowH + valueRowH;
+  const engineBarH = engineSide
+    ? Math.round(Math.max(32, Math.min(cardH * 0.072, viewport.rootH * 0.056)))
+    : 0;
+
   const headingFontPx = Math.round(
-    Math.max(13, Math.min(headingRowH * 0.56, cardW * 0.0155))
+    Math.max(13, Math.min(headingRowH * 0.58, cardW * 0.017))
   );
   const headerMainPx = Math.round(
-    Math.max(18, Math.min(valueRowH * 0.52, cardW * 0.025))
+    Math.max(18, Math.min(valueRowH * 0.56, cardW * 0.026))
   );
   const headerStatusPx = Math.round(Math.max(16, headerMainPx * 0.88));
   const cardPadX = Math.round(Math.max(14, cardW * 0.02));
-  const bodyPadY = Math.round(Math.max(10, cardH * 0.032));
-  const gridGapPx = Math.round(Math.max(10, Math.min(cardW * 0.013, cardH * 0.03)));
 
-  const sideBoxW = Math.round(
-    Math.max(114, Math.min(cardW * 0.138, cardH * (isSingle ? 0.34 : 0.54)))
-  );
-  const zonesAvailW = Math.max(240, cardW - cardPadX * 2 - sideBoxW * 2 - gridGapPx * 2.5);
-  const zonesAvailH = Math.max(96, cardH - headerH - bodyPadY * 2);
-  const zoneBoxW = (zonesAvailW - gridGapPx * (gridCols - 1)) / gridCols;
-  const zoneBoxH = (zonesAvailH - gridGapPx * (gridRows - 1)) / gridRows;
+  const gridTotalH = Math.max(180, cardH - headingRowH - valueRowH - engineBarH - 6);
+  const colPadPx = Math.round(Math.max(6, Math.min(cardW * 0.008, gridTotalH * 0.022)));
+  const rowGapPx = colPadPx;
+  const rowH = Math.max(54, (gridTotalH - colPadPx * 2 - rowGapPx * 2) / 3);
+  const halfW = cardW / 2;
+  const innerHalfW = Math.max(160, halfW - colPadPx * 2 - 2);
+  const zoneLabelColW = Math.round(Math.max(88, Math.min(innerHalfW * 0.27, rowH * 1.45)));
+  const coachAreaW = Math.max(120, innerHalfW - zoneLabelColW);
 
   const zoneTitlePx = Math.round(
-    Math.max(15, Math.min(zoneBoxH * 0.19, zoneBoxW * 0.165))
+    Math.max(16, Math.min(rowH * 0.34, (zoneLabelColW * 0.84) / 3.8))
   );
 
-  const maxCoachChars = Math.max(
-    8,
-    ...coachZones.map((z) => z.coaches.map((c) => c.label).join(" · ").length)
+  const subCols = Math.max(2, ...fixedZones.map((z) => z.cols));
+  const coachPadPx = Math.max(5, Math.round(rowH * 0.06));
+  const slotGapPx = Math.max(4, Math.round(rowH * 0.05));
+  const innerCoachW = Math.max(80, coachAreaW - coachPadPx * 2 - slotGapPx * (subCols - 1));
+  const innerCoachH = Math.max(36, rowH - coachPadPx * 2 - slotGapPx);
+  const slotW = innerCoachW / subCols;
+  const slotH = innerCoachH / 2;
+  const coachLabels = fixedZones
+    .flatMap((z) => z.slots)
+    .filter((c): c is MappedCoach => c !== null)
+    .map((c) => c.label);
+  const maxLabelEm = Math.max(
+    1.8,
+    ...coachLabels.map((lbl) => getCoachLabelEmWidth(lbl, Boolean(viewport.measured)))
   );
-  const coachTextPx = Math.round(
-    Math.max(
-      13,
-      Math.min(
-        zoneBoxH * 0.23,
-        zoneBoxW * 0.145,
-        (zoneBoxW * 0.86) / (maxCoachChars * 0.50)
-      )
-    )
+  const coachSlotFontPx = Math.floor(
+    Math.max(14, Math.min((slotW * 0.78) / maxLabelEm, slotH * 0.64, slotW * 0.3))
   );
 
-  const sidePadX = Math.round(Math.max(10, sideBoxW * 0.08));
-  const innerSideW = Math.max(60, sideBoxW - sidePadX * 2 - 4);
-  const maxSingleLineTarget = Math.max(
-    5,
-    ...[leftSideLabel, rightSideLabel].map((s) => {
-      const t = s.trim();
-      if (!t.includes(" ") || t.length <= 10) return t.length;
-      return Math.max(...t.split(/\s+/).map((w) => w.length));
-    })
+  const engineColW = zoneLabelColW + colPadPx;
+  const engineBadgePx = Math.round(
+    Math.max(12, Math.min(engineBarH * 0.5, zoneLabelColW * 0.125))
   );
-  const sideLabelPx = Math.round(
-    Math.max(
-      11,
-      Math.min(
-        sideBoxW * 0.165,
-        cardH * (isSingle ? 0.048 : 0.075),
-        innerSideW / (maxSingleLineTarget * 0.66)
-      )
-    )
+  const engineArrowW = Math.round(Math.max(20, engineBadgePx * 1.55));
+  const engineArrowH = Math.round(engineArrowW * 0.5);
+
+  const renderZoneColumn = (zones: typeof fixedZones, isRightCol: boolean) => (
+    <div
+      style={{ padding: `${colPadPx}px`, gap: `${rowGapPx}px` }}
+      className={`min-h-0 min-w-0 grid grid-rows-3 bg-slate-100/75 ${
+        isRightCol ? "" : "border-r-2 border-slate-300"
+      }`}
+    >
+      {zones.map((zone) => (
+        <div
+          key={zone.zoneNumber}
+          className="min-h-0 min-w-0 flex items-stretch rounded-xl border border-slate-300/90 bg-white overflow-hidden shadow-2xs"
+        >
+          <div
+            style={{ width: `${zoneLabelColW}px` }}
+            className="shrink-0 bg-gradient-to-b from-[#091A3A] via-[#0F2C59] to-[#174182] border-r-[3px] border-amber-400 px-2 flex items-center justify-center text-center"
+          >
+            <span
+              style={{ fontSize: `${zoneTitlePx}px`, lineHeight: 1.15 }}
+              className="font-black tracking-wide uppercase text-white truncate drop-shadow-xs"
+            >
+              {lang === "HI" ? `ज़ोन ${zone.zoneNumber}` : `Zone ${zone.zoneNumber}`}
+            </span>
+          </div>
+
+          <div
+            style={{
+              gridTemplateColumns: `repeat(${zone.cols}, minmax(0, 1fr))`,
+              padding: `${coachPadPx}px`,
+              gap: `${slotGapPx}px`,
+            }}
+            className="flex-1 min-w-0 min-h-0 grid grid-rows-2 bg-white"
+          >
+            {zone.slots.map((coach, slotIdx) => (
+              <div
+                key={`${zone.zoneNumber}-slot-${slotIdx}`}
+                className={`min-h-0 min-w-0 rounded-lg flex items-center justify-center px-1 ${
+                  coach
+                    ? "bg-gradient-to-b from-[#F4F7FC] to-[#E9EFFA] border border-[#0B2A5B]/18 shadow-2xs"
+                    : "bg-slate-50/70 border border-slate-200/75"
+                }`}
+              >
+                {coach ? (
+                  <span
+                    style={{ fontSize: `${coachSlotFontPx}px`, lineHeight: 1.1 }}
+                    className="font-extrabold tracking-wide text-[#091A3A] whitespace-nowrap"
+                  >
+                    {coach.label}
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: `${Math.max(12, Math.round(coachSlotFontPx * 0.78))}px`,
+                      lineHeight: 1.1,
+                    }}
+                    className="font-bold text-slate-400 select-none"
+                  >
+                    -
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
-  const sidePadY = Math.round(Math.max(8, sideLabelPx * 0.42));
-  const arrowW = Math.round(Math.max(22, Math.min(sideBoxW * 0.42, sideLabelPx * 1.9)));
-  const arrowH = Math.round(arrowW * 0.5);
-  const engineBadgePx = Math.round(Math.max(11, sideLabelPx * 0.82));
 
   return (
-    <div className="h-full min-h-0 bg-white border border-slate-200/90 rounded-2xl shadow-sm flex flex-col overflow-hidden">
+    <div className="h-full min-h-0 bg-white border-2 border-slate-300 rounded-2xl shadow-sm flex flex-col overflow-hidden">
       {/* Structured 4-Column Headings + Train Identity Bar */}
       <div className="shrink-0 flex flex-col">
         <div
@@ -538,21 +588,21 @@ function TrainZoneCard({
         >
           <div
             style={{ paddingLeft: `${cardPadX}px`, paddingRight: `${Math.round(cardPadX * 0.6)}px` }}
-            className="w-[42%] truncate"
+            className="w-[44%] truncate"
           >
             {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
           </div>
           <div
             style={{ paddingLeft: `${Math.round(cardPadX * 0.5)}px`, paddingRight: `${Math.round(cardPadX * 0.5)}px` }}
-            className="w-[17%] truncate"
+            className="w-[15%] truncate"
           >
-            {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
+            {lang === "HI" ? "आ/प्र" : "A/D"}
           </div>
           <div
             style={{ paddingLeft: `${Math.round(cardPadX * 0.4)}px`, paddingRight: `${Math.round(cardPadX * 0.4)}px` }}
             className="w-[13%] text-center truncate"
           >
-            {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
+            PF
           </div>
           <div
             style={{ paddingLeft: `${Math.round(cardPadX * 0.6)}px`, paddingRight: `${cardPadX}px` }}
@@ -564,11 +614,11 @@ function TrainZoneCard({
 
         <div
           style={{ height: `${valueRowH}px` }}
-          className="bg-white border-b border-slate-200 flex items-center"
+          className="bg-white border-b-2 border-slate-300 flex items-center"
         >
           <div
             style={{ paddingLeft: `${cardPadX}px`, paddingRight: `${Math.round(cardPadX * 0.6)}px` }}
-            className="w-[42%] min-w-0 flex items-center gap-[clamp(0.45rem,1vw,1.75rem)]"
+            className="w-[44%] min-w-0 flex items-center gap-[clamp(0.45rem,1vw,1.75rem)]"
           >
             <span
               style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.15 }}
@@ -586,7 +636,7 @@ function TrainZoneCard({
 
           <div
             style={{ paddingLeft: `${Math.round(cardPadX * 0.5)}px`, paddingRight: `${Math.round(cardPadX * 0.5)}px` }}
-            className="w-[17%] font-mono font-extrabold text-black tabular-nums whitespace-nowrap"
+            className="w-[15%] font-mono font-extrabold text-black tabular-nums whitespace-nowrap"
           >
             <span style={{ fontSize: `${headerMainPx}px`, lineHeight: 1.15 }}>
               {train.cancelled ? train.scheduledArrival : train.expectedArrival}
@@ -640,92 +690,63 @@ function TrainZoneCard({
         </div>
       </div>
 
-      {/* Left Direction Card + Zones Grid (3x2 for 5-6 Zones) + Right Direction Card */}
-      <div
-        style={{
-          paddingLeft: `${cardPadX}px`,
-          paddingRight: `${cardPadX}px`,
-          paddingTop: `${bodyPadY}px`,
-          paddingBottom: `${bodyPadY}px`,
-          gap: `${Math.round(gridGapPx * 1.2)}px`,
-        }}
-        className="flex-1 min-h-0 flex items-stretch"
-      >
-        <SideDirectionCard
-          arrowDirection="left"
-          label={leftSideLabel}
-          isEngine={engineSide === "LEFT"}
-          lang={lang}
-          sideBoxW={sideBoxW}
-          sidePadX={sidePadX}
-          sidePadY={sidePadY}
-          arrowW={arrowW}
-          arrowH={arrowH}
-          labelPx={sideLabelPx}
-          badgePx={engineBadgePx}
-        />
-
-        <div
-          className={`flex-1 min-w-0 min-h-0 grid ${
-            useTwoRows ? "grid-rows-2" : "grid-rows-1"
-          }`}
-          style={{
-            gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
-            gap: `${gridGapPx}px`,
-          }}
-        >
-          {coachZones.map((zone) => (
-            <div
-              key={zone.zoneNumber}
-              className="min-h-0 min-w-0 bg-white border-2 border-[#0B2A5B]/20 rounded-2xl overflow-hidden shadow-xs flex flex-col"
-            >
-              <div className="flex-[0.62] min-h-0 bg-gradient-to-r from-[#091A3A] via-[#102E5C] to-[#174182] px-3 flex items-center justify-center text-center border-b-[3px] border-amber-400">
-                <span
-                  style={{ fontSize: `${zoneTitlePx}px`, lineHeight: 1.15 }}
-                  className="font-black tracking-wider uppercase text-white truncate drop-shadow-sm"
-                >
-                  {lang === "HI" ? `ज़ोन-${zone.zoneNumber}` : `ZONE-${zone.zoneNumber}`}
-                </span>
-              </div>
-
-              <div className="flex-[1.18] min-h-0 bg-gradient-to-b from-white via-white to-slate-50 px-3 flex items-center justify-center overflow-hidden">
-                <div
-                  style={{ fontSize: `${coachTextPx}px`, lineHeight: 1.15 }}
-                  className="flex items-center justify-center flex-nowrap whitespace-nowrap gap-[0.3em] font-extrabold tracking-tight text-slate-900"
-                >
-                  {zone.coaches.map((coach, idx) => (
-                    <span
-                      key={`${zone.zoneNumber}-${coach.label}-${idx}`}
-                      className="inline-flex items-center gap-[0.3em] shrink-0"
-                    >
-                      {idx > 0 && (
-                        <span aria-hidden="true" className="text-sky-600/75 font-bold">
-                          ·
-                        </span>
-                      )}
-                      <span>{coach.label}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <SideDirectionCard
-          arrowDirection="right"
-          label={rightSideLabel}
-          isEngine={engineSide === "RIGHT"}
-          lang={lang}
-          sideBoxW={sideBoxW}
-          sidePadX={sidePadX}
-          sidePadY={sidePadY}
-          arrowW={arrowW}
-          arrowH={arrowH}
-          labelPx={sideLabelPx}
-          badgePx={engineBadgePx}
-        />
+      {/* 2-Column x 3-Row Fixed 6-Zone Table (Zones 1-3 Left | Zones 4-6 Right) */}
+      <div className="flex-1 min-h-0 grid grid-cols-2">
+        {renderZoneColumn(leftZones, false)}
+        {renderZoneColumn(rightZones, true)}
       </div>
+
+      {/* Flush Table-Aligned Engine Strip (Only keeps Engine indicator on Engine side) */}
+      {engineSide && (
+        <div
+          style={{ height: `${engineBarH}px` }}
+          className="shrink-0 border-t-2 border-slate-300 bg-slate-100/85 flex items-stretch"
+        >
+          {engineSide === "LEFT" ? (
+            <>
+              <div
+                style={{
+                  width: `${engineColW}px`,
+                  fontSize: `${engineBadgePx}px`,
+                  gap: `${Math.max(5, Math.round(engineBadgePx * 0.35))}px`,
+                }}
+                className="shrink-0 bg-gradient-to-r from-[#091A3A] via-[#0F2C59] to-[#174182] border-r-[3px] border-amber-400 px-2 flex items-center justify-center text-amber-300 font-black tracking-wider uppercase"
+              >
+                <DirectionArrowIcon
+                  direction="left"
+                  className="text-amber-300 shrink-0"
+                  style={{ width: `${engineArrowW}px`, height: `${engineArrowH}px` }}
+                />
+                <span>{lang === "HI" ? "इंजन" : "ENGINE"}</span>
+              </div>
+              <div className="flex-1 min-w-0 px-4 flex items-center">
+                <div className="h-[2px] w-full bg-gradient-to-l from-transparent via-slate-300 to-[#0B2A5B]/35 rounded-full" />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex-1 min-w-0 px-4 flex items-center">
+                <div className="h-[2px] w-full bg-gradient-to-r from-transparent via-slate-300 to-[#0B2A5B]/35 rounded-full" />
+              </div>
+              <div
+                style={{
+                  width: `${engineColW}px`,
+                  fontSize: `${engineBadgePx}px`,
+                  gap: `${Math.max(5, Math.round(engineBadgePx * 0.35))}px`,
+                }}
+                className="shrink-0 bg-gradient-to-r from-[#174182] via-[#0F2C59] to-[#091A3A] border-l-[3px] border-amber-400 px-2 flex items-center justify-center text-amber-300 font-black tracking-wider uppercase"
+              >
+                <span>{lang === "HI" ? "इंजन" : "ENGINE"}</span>
+                <DirectionArrowIcon
+                  direction="right"
+                  className="text-amber-300 shrink-0"
+                  style={{ width: `${engineArrowW}px`, height: `${engineArrowH}px` }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -761,7 +782,10 @@ export function DisplayBoard({
   );
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [notFoundError, setNotFoundError] = useState<string | null>(initialError);
-  const [stepIndex, setStepIndex] = useState(0);
+  const [stepState, setStepState] = useState<{ key: string; fallbackIdx: number }>({
+    key: "LIST:0:EN",
+    fallbackIdx: 0,
+  });
   const [maxListRows, setMaxListRows] = useState(6);
   const [viewport, setViewport] = useState<ViewportMetrics>({
     rootW: 1280,
@@ -769,10 +793,24 @@ export function DisplayBoard({
     sectionW: 1200,
     sectionH: 520,
     headH: 52,
+    measured: false,
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const tableSectionRef = useRef<HTMLElement>(null);
   const tableHeadRef = useRef<HTMLDivElement>(null);
+  const latestBoardRef = useRef<DisplayBoardState | null>(initialBoard);
+  const lastBoardSigRef = useRef<string | null>(
+    initialBoard ? computeClientBoardSignature(initialBoard) : null
+  );
+  const stepsRef = useRef<
+    Array<{
+      key: string;
+      phase: "LIST" | "ZONE";
+      pageIdx: number;
+      lang: Lang;
+      durationMs: number;
+    }>
+  >([]);
   const board = boardSync?.board ?? null;
   const boardReceivedAtMs = boardSync?.receivedAtMs ?? 0;
   const effectiveNowMs = nowMs ?? boardReceivedAtMs;
@@ -828,7 +866,14 @@ export function DisplayBoard({
       if (e.key === "f" || e.key === "F") {
         void toggleFullscreen();
       } else if (e.key === "l" || e.key === "L") {
-        setStepIndex((prev) => prev ^ 1);
+        setStepState((prev) => {
+          const curSteps = stepsRef.current;
+          if (curSteps.length === 0) return prev;
+          const idx = curSteps.findIndex((s) => s.key === prev.key);
+          const baseIdx = idx >= 0 ? idx : prev.fallbackIdx;
+          const nextIdx = (baseIdx + 1) % curSteps.length;
+          return { key: curSteps[nextIdx].key, fallbackIdx: nextIdx };
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -877,9 +922,28 @@ export function DisplayBoard({
           return;
         }
       }
+
+      const prevBoard = latestBoardRef.current;
+      if (
+        data.mode === "LIVE" &&
+        data.apiHealth?.status === "ERROR" &&
+        data.upcomingTrains.length === 0 &&
+        prevBoard &&
+        prevBoard.upcomingTrains.length > 0
+      ) {
+        return;
+      }
+
       const receivedAtMs = Date.now();
       lastUpdatedAtMs = receivedAtMs;
       setNotFoundError(null);
+
+      const nextSig = computeClientBoardSignature(data);
+      if (nextSig === lastBoardSigRef.current && prevBoard) {
+        return;
+      }
+      lastBoardSigRef.current = nextSig;
+      latestBoardRef.current = data;
       setBoardSync({ board: data, receivedAtMs });
       setNowMs(receivedAtMs);
     };
@@ -1095,13 +1159,14 @@ export function DisplayBoard({
       }
 
       setViewport((prev) =>
+        prev.measured &&
         prev.rootW === rootW &&
         prev.rootH === rootH &&
         prev.sectionW === sectionW &&
         prev.sectionH === sectionH &&
         prev.headH === headH
           ? prev
-          : { rootW, rootH, sectionW, sectionH, headH }
+          : { rootW, rootH, sectionW, sectionH, headH, measured: true }
       );
     };
 
@@ -1132,41 +1197,81 @@ export function DisplayBoard({
 
   const listLangMs = Math.max(3, board?.languageIntervalSeconds ?? 8) * 1000;
   const steps: Array<{
+    key: string;
     phase: "LIST" | "ZONE";
     pageIdx: number;
     lang: Lang;
     durationMs: number;
   }> = [
     ...listPages.flatMap((_, pageIdx) => [
-      { phase: "LIST" as const, pageIdx, lang: "EN" as const, durationMs: listLangMs },
-      { phase: "LIST" as const, pageIdx, lang: "HI" as const, durationMs: listLangMs },
-    ]),
-    ...zonePages.flatMap((_, pageIdx) => [
       {
-        phase: "ZONE" as const,
+        key: `LIST:${pageIdx}:EN`,
+        phase: "LIST" as const,
         pageIdx,
         lang: "EN" as const,
-        durationMs: ZONE_LANG_STEP_MS,
+        durationMs: listLangMs,
       },
       {
-        phase: "ZONE" as const,
+        key: `LIST:${pageIdx}:HI`,
+        phase: "LIST" as const,
         pageIdx,
         lang: "HI" as const,
-        durationMs: ZONE_LANG_STEP_MS,
+        durationMs: listLangMs,
       },
     ]),
+    ...zonePages.flatMap((pageTrains, pageIdx) => {
+      const zoneId = pageTrains.map((t) => t.trainNo).join(",") || String(pageIdx);
+      return [
+        {
+          key: `ZONE:${zoneId}:EN`,
+          phase: "ZONE" as const,
+          pageIdx,
+          lang: "EN" as const,
+          durationMs: ZONE_LANG_STEP_MS,
+        },
+        {
+          key: `ZONE:${zoneId}:HI`,
+          phase: "ZONE" as const,
+          pageIdx,
+          lang: "HI" as const,
+          durationMs: ZONE_LANG_STEP_MS,
+        },
+      ];
+    }),
   ];
 
-  const totalSteps = Math.max(1, steps.length);
-  const activeStep = steps[stepIndex % totalSteps];
+  const matchedStepIdx = steps.findIndex((s) => s.key === stepState.key);
+  const activeStepIdx =
+    matchedStepIdx >= 0
+      ? matchedStepIdx
+      : Math.min(stepState.fallbackIdx, Math.max(0, steps.length - 1));
+  const activeStep = steps[activeStepIdx] ?? {
+    key: "LIST:0:EN",
+    phase: "LIST" as const,
+    pageIdx: 0,
+    lang: "EN" as const,
+    durationMs: listLangMs,
+  };
   const lang: Lang = activeStep.lang;
 
   useEffect(() => {
+    stepsRef.current = steps;
+  });
+
+  useEffect(() => {
     const id = setTimeout(() => {
-      setStepIndex((prev) => (prev + 1) % totalSteps);
+      setStepState((prev) => {
+        const curSteps = stepsRef.current;
+        if (curSteps.length === 0) return prev;
+        const curIdx = curSteps.findIndex((s) => s.key === activeStep.key);
+        const baseIdx = curIdx >= 0 ? curIdx : prev.fallbackIdx;
+        const nextIdx = (baseIdx + 1) % curSteps.length;
+        const nextStep = curSteps[nextIdx];
+        return nextStep ? { key: nextStep.key, fallbackIdx: nextIdx } : prev;
+      });
     }, activeStep.durationMs);
     return () => clearTimeout(id);
-  }, [stepIndex, activeStep.durationMs, totalSteps]);
+  }, [activeStep.key, activeStep.durationMs]);
 
   const visibleListTrains =
     activeStep.phase === "LIST" ? (listPages[activeStep.pageIdx] ?? []) : [];
@@ -1175,11 +1280,10 @@ export function DisplayBoard({
   const isSparseList = visibleListTrains.length > 0 && visibleListTrains.length <= 2;
 
   const pageHeaderTitlePx = Math.round(
-    Math.max(20, Math.min(viewport.rootW * 0.032, viewport.rootH * 0.05))
+    Math.max(22, Math.min(viewport.rootW * 0.03, viewport.rootH * 0.048))
   );
-  const pageHeaderSubPx = Math.round(
-    Math.max(14, Math.min(viewport.rootW * 0.019, viewport.rootH * 0.03))
-  );
+  const lastUpdateLabelPx = Math.round(Math.max(11, pageHeaderTitlePx * 0.34));
+  const lastUpdateTimePx = Math.round(Math.max(15, pageHeaderTitlePx * 0.56));
   const listHeadTextPx = Math.round(
     Math.max(14, Math.min(viewport.rootW * 0.017, viewport.rootH * 0.026))
   );
@@ -1210,6 +1314,18 @@ export function DisplayBoard({
     : stationCode
       ? stationCode.toUpperCase()
       : "—";
+
+  const parsedDataUpdatedMs = board?.dataUpdatedAt ? Date.parse(board.dataUpdatedAt) : NaN;
+  const lastUpdatedDisplayMs = Number.isFinite(parsedDataUpdatedMs)
+    ? parsedDataUpdatedMs
+    : boardReceivedAtMs || null;
+  const isFeedStale =
+    board?.mode === "LIVE" &&
+    (board.apiHealth?.status === "ERROR" ||
+      (lastUpdatedDisplayMs !== null &&
+        effectiveNowMs > 0 &&
+        effectiveNowMs - lastUpdatedDisplayMs > 6 * 60_000));
+  const lastUpdatedClock = formatIstClockTime(lastUpdatedDisplayMs);
 
   if (notFoundError) {
     return (
@@ -1254,52 +1370,67 @@ export function DisplayBoard({
       onDoubleClick={toggleFullscreen}
       className="relative h-dvh w-screen overflow-hidden bg-[#F4F6F9] text-slate-900 flex flex-col px-[clamp(0.75rem,3vw,6rem)] py-[clamp(0.6rem,1.8vh,2.5rem)] gap-[clamp(0.5rem,1.5vh,2rem)] select-none"
     >
-      {/* 1. OFFICIAL DASHBOARD-THEMED HEADER (AUTO-ALTERNATING EN / HI) */}
-      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-[clamp(0.75rem,2vw,3.5rem)] py-[clamp(0.6rem,1.6vh,2.6rem)] text-center shadow-sm border border-[#1a3357]">
-        <h1
-          style={{ fontSize: `${pageHeaderTitlePx}px`, lineHeight: 1.2 }}
-          className="font-bold tracking-wide text-white"
-        >
-          {lang === "HI"
-            ? "यात्री सूचना एवं कोच मार्गदर्शन"
-            : "PASSENGER INFORMATION & COACH GUIDANCE"}
-        </h1>
+      {/* 1. STATION HEADER (CENTERED STATION NAME + CODE) + TOP-RIGHT LAST UPDATED TIME */}
+      <header className="shrink-0 rounded-2xl bg-[#0A192F] px-[clamp(1rem,2.4vw,3.5rem)] py-[clamp(0.55rem,1.4vh,2.2rem)] shadow-sm border border-[#1a3357] flex items-center justify-between gap-4">
         <div
-          style={{ fontSize: `${pageHeaderSubPx}px`, lineHeight: 1.3 }}
-          className="mt-[clamp(0.2rem,0.5vh,0.85rem)] flex items-center justify-center gap-2 tracking-[0.1em] uppercase"
+          aria-hidden="true"
+          className="invisible pointer-events-none select-none shrink-0 flex flex-col items-start justify-center leading-tight"
         >
-          <span className="font-bold text-sky-300">{stationLabel}</span>
-          <span className="text-slate-500">·</span>
-          <span className="font-medium text-slate-200">
-            {lang === "HI"
-              ? getHindiZoneLabel(board?.station.zoneCode)
-              : board?.station.zoneCode || "COACHGUIDE CENTRAL"}
+          <span
+            style={{ fontSize: `${lastUpdateLabelPx}px`, lineHeight: 1.15 }}
+            className="font-bold uppercase tracking-wider"
+          >
+            {lang === "HI" ? "अंतिम अपडेट" : "LAST UPDATED"}
+          </span>
+          <span
+            style={{ fontSize: `${lastUpdateTimePx}px`, lineHeight: 1.15 }}
+            className="font-mono font-extrabold tabular-nums"
+          >
+            {lastUpdatedClock}
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1 text-center">
+          <h1
+            style={{ fontSize: `${pageHeaderTitlePx}px`, lineHeight: 1.2 }}
+            className="font-extrabold tracking-wide uppercase text-sky-300 truncate"
+          >
+            {stationLabel}
+          </h1>
+        </div>
+
+        <div className="shrink-0 text-right flex flex-col items-end justify-center leading-tight">
+          <span
+            style={{ fontSize: `${lastUpdateLabelPx}px`, lineHeight: 1.15 }}
+            className="font-bold uppercase tracking-wider text-slate-300"
+          >
+            {lang === "HI" ? "अंतिम अपडेट" : "LAST UPDATED"}
+          </span>
+          <span
+            style={{ fontSize: `${lastUpdateTimePx}px`, lineHeight: 1.15 }}
+            className={`font-mono font-extrabold tabular-nums ${
+              isFeedStale ? "text-amber-300" : "text-white"
+            }`}
+          >
+            {lastUpdatedClock}
           </span>
         </div>
       </header>
 
-      {/* 2. TWO-PHASE MAIN DISPLAY (PHASE 1: FULL-HEIGHT TRAIN LIST -> PHASE 2: SEPARATE ZONE SCREENS) */}
+      {/* 2. TWO-PHASE MAIN DISPLAY (PHASE 1: TRAIN LIST -> PHASE 2: SINGLE-TRAIN 6-ZONE DISPLAY) */}
       <section
         ref={tableSectionRef}
         className="flex-1 min-h-0 flex flex-col transition-all duration-300"
       >
         {activeStep.phase === "ZONE" && visibleZoneTrains.length > 0 ? (
-          <div
-            style={{ gap: `${Math.round(Math.max(10, viewport.rootH * 0.016))}px` }}
-            className={`flex-1 min-h-0 grid ${
-              visibleZoneTrains.length === 1 ? "grid-rows-1" : "grid-rows-2"
-            }`}
-          >
-            {visibleZoneTrains.map((tr) => (
-              <TrainZoneCard
-                key={tr.trainNo}
-                train={tr}
-                station={board?.station}
-                lang={lang}
-                isSingle={visibleZoneTrains.length === 1}
-                viewport={viewport}
-              />
-            ))}
+          <div className="flex-1 min-h-0 flex flex-col">
+            <TrainZoneCard
+              key={visibleZoneTrains[0].trainNo}
+              train={visibleZoneTrains[0]}
+              station={board?.station}
+              lang={lang}
+              viewport={viewport}
+            />
           </div>
         ) : (
           <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
@@ -1308,14 +1439,14 @@ export function DisplayBoard({
               style={{ fontSize: `${listHeadTextPx}px`, lineHeight: 1.3 }}
               className="shrink-0 bg-slate-100 border-b-2 border-slate-300 text-black font-bold tracking-wider uppercase flex items-center"
             >
-              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] w-[42%]">
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] w-[44%]">
                 {lang === "HI" ? "गाड़ी संख्या एवं नाम" : "TRAIN NO. & NAME"}
               </div>
-              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.45rem,1.15vw,2.2rem)] w-[17%]">
-                {lang === "HI" ? "अपेक्षित समय" : "EXPECTED TIME"}
+              <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.45rem,1.15vw,2.2rem)] w-[15%]">
+                {lang === "HI" ? "आ/प्र" : "A/D"}
               </div>
               <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.4rem,1.05vw,2rem)] text-center w-[13%]">
-                {lang === "HI" ? "प्लेटफ़ॉर्म" : "PLATFORM"}
+                PF
               </div>
               <div className="py-[clamp(0.65rem,1.4vh,2.2rem)] px-[clamp(0.75rem,1.75vw,3.4rem)] text-right w-[28%]">
                 {lang === "HI" ? "स्थिति" : "STATUS"}
@@ -1348,7 +1479,7 @@ export function DisplayBoard({
                       style={{ height: `${listRowPx}px` }}
                       className={`shrink-0 border-b border-slate-200 flex items-center ${rowBgClass}`}
                     >
-                      <div className="w-[42%] px-[clamp(0.75rem,1.75vw,3.4rem)] min-w-0">
+                      <div className="w-[44%] px-[clamp(0.75rem,1.75vw,3.4rem)] min-w-0">
                         <div className="flex items-center gap-[clamp(0.45rem,1.1vw,2rem)] min-w-0">
                           <span
                             style={{ fontSize: `${listCellPx}px`, lineHeight: 1.2 }}
@@ -1366,7 +1497,7 @@ export function DisplayBoard({
                       </div>
                       <div
                         style={{ fontSize: `${listCellPx}px`, lineHeight: 1.2 }}
-                        className="w-[17%] font-mono font-bold text-black tabular-nums px-[clamp(0.45rem,1.15vw,2.2rem)] whitespace-nowrap"
+                        className="w-[15%] font-mono font-bold text-black tabular-nums px-[clamp(0.45rem,1.15vw,2.2rem)] whitespace-nowrap"
                       >
                         {tr.cancelled ? tr.scheduledArrival : tr.expectedArrival}
                       </div>

@@ -166,6 +166,7 @@ export interface ApiHealthState {
 
 export interface DisplayBoardState {
   generatedAt: string;
+  dataUpdatedAt?: string | null;
   istTime: string;
   station: {
     code: string;
