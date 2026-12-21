@@ -186,18 +186,20 @@ function buildCoachZones(
 }
 
 /**
- * Always project passenger coaches into 6 fixed platform zones (Zone 1..6),
- * padding missing coach slots and empty zones with null placeholders (`-`).
+ * Project passenger coaches into 6 fixed platform zones (Zone 1..6) using
+ * 4 coaches per zone (no physical offset/engine spacing), filling from Zone 1
+ * when engine is on LEFT or from Zone 6 backwards when engine is on RIGHT.
  */
 function buildFixedSixZones(
-  train: TrainBoardItem
+  train: TrainBoardItem,
+  engineSide: "LEFT" | "RIGHT" | null = null
 ): { zoneNumber: number; slots: Array<MappedCoach | null>; cols: number }[] {
   const rawCoaches =
     train.mappedCoaches && train.mappedCoaches.length > 0
       ? train.mappedCoaches
       : train.zones.flatMap((z) => z.coaches);
-
   const passengerCoaches = rawCoaches.filter((c) => !isEngineCoach(c));
+
   const perZone = Math.max(
     COACHES_PER_ZONE,
     Math.ceil(passengerCoaches.length / FIXED_ZONE_COUNT)
@@ -205,9 +207,29 @@ function buildFixedSixZones(
   const cols = Math.max(2, Math.ceil(perZone / 2));
   const slotCount = cols * 2;
 
-  return Array.from({ length: FIXED_ZONE_COUNT }, (_, zoneIdx) => {
-    const slice = passengerCoaches.slice(zoneIdx * perZone, (zoneIdx + 1) * perZone);
-    const slots: Array<MappedCoach | null> = slice.slice(0, slotCount);
+  const buckets: MappedCoach[][] = Array.from(
+    { length: FIXED_ZONE_COUNT },
+    () => []
+  );
+
+  if (engineSide === "RIGHT") {
+    let end = passengerCoaches.length;
+    for (let zoneIdx = FIXED_ZONE_COUNT - 1; zoneIdx >= 0 && end > 0; zoneIdx--) {
+      const start = Math.max(0, end - perZone);
+      buckets[zoneIdx] = passengerCoaches.slice(start, end);
+      end = start;
+    }
+  } else {
+    let start = 0;
+    for (let zoneIdx = 0; zoneIdx < FIXED_ZONE_COUNT && start < passengerCoaches.length; zoneIdx++) {
+      const end = Math.min(passengerCoaches.length, start + perZone);
+      buckets[zoneIdx] = passengerCoaches.slice(start, end);
+      start = end;
+    }
+  }
+
+  return buckets.map((coaches, zoneIdx) => {
+    const slots: Array<MappedCoach | null> = coaches.slice(0, slotCount);
     while (slots.length < slotCount) {
       slots.push(null);
     }
@@ -439,10 +461,10 @@ function TrainZoneCard({
   lang: Lang;
   viewport: ViewportMetrics;
 }) {
-  const fixedZones = buildFixedSixZones(train);
+  const engineSide = getEngineSide(train, station);
+  const fixedZones = buildFixedSixZones(train, engineSide);
   const leftZones = fixedZones.slice(0, 3);
   const rightZones = fixedZones.slice(3, 6);
-  const engineSide = getEngineSide(train, station);
   const statusBadge = formatStatusLabel(train, lang);
   const platformLabel = formatPlatformBadge(train.platform, train.cancelled);
 
