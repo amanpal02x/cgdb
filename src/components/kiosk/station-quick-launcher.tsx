@@ -43,9 +43,11 @@ function appendKioskParam(displayPath: string): string {
 export function StationQuickLauncher({
   initialStations = [],
   initialApiStatus,
+  initialApiError,
 }: {
   initialStations?: QuickStationSummary[];
   initialApiStatus?: string | null;
+  initialApiError?: string | null;
 }) {
   const [query, setQuery] = React.useState("");
   const [cachedPool, setCachedPool] = React.useState<QuickSuggestion[]>(() =>
@@ -70,6 +72,9 @@ export function StationQuickLauncher({
   const [apiStatus, setApiStatus] = React.useState<string | null>(
     initialApiStatus ?? null
   );
+  const [apiError, setApiError] = React.useState<string | null>(
+    initialApiError ?? null
+  );
   const [launchedResult, setLaunchedResult] = React.useState<{
     stationCode: string;
     stationName: string;
@@ -93,7 +98,7 @@ export function StationQuickLauncher({
         (
           data: {
             suggestions?: QuickSuggestion[];
-            apiHealth?: { status?: string };
+            apiHealth?: { status?: string; lastError?: string | null };
           } | null
         ) => {
           if (!active || !data) return;
@@ -107,6 +112,11 @@ export function StationQuickLauncher({
           if (data.apiHealth?.status) {
             setApiStatus(data.apiHealth.status);
           }
+          setApiError(
+            data.apiHealth?.status === "ERROR"
+              ? data.apiHealth.lastError ?? "RailKit API error"
+              : null
+          );
         }
       )
       .catch(() => undefined);
@@ -172,7 +182,7 @@ export function StationQuickLauncher({
         );
         const data = (await res.json().catch(() => ({}))) as {
           suggestions?: QuickSuggestion[];
-          apiHealth?: { status?: string };
+          apiHealth?: { status?: string; lastError?: string | null };
         };
         if (controller.signal.aborted) return;
         const list = Array.isArray(data.suggestions) ? data.suggestions : [];
@@ -181,6 +191,11 @@ export function StationQuickLauncher({
         if (data.apiHealth?.status) {
           setApiStatus(data.apiHealth.status);
         }
+        setApiError(
+          data.apiHealth?.status === "ERROR"
+            ? data.apiHealth.lastError ?? "RailKit API error"
+            : null
+        );
       } catch {
         if (!controller.signal.aborted) {
           setSuggestions(instantLocal);
@@ -233,18 +248,23 @@ export function StationQuickLauncher({
         error?: string;
         displayPath?: string;
         station?: QuickStationSummary;
-        apiHealth?: { status?: string };
+        apiHealth?: { status?: string; lastError?: string | null };
       };
+
+      if (data.apiHealth?.status) {
+        setApiStatus(data.apiHealth.status);
+        setApiError(
+          data.apiHealth.status === "ERROR"
+            ? data.apiHealth.lastError ?? "RailKit API error"
+            : null
+        );
+      }
 
       if (!res.ok || !data.displayPath || !data.station) {
         if (popup && !popup.closed) {
           popup.close();
         }
         throw new Error(data.error || "Failed to configure station display");
-      }
-
-      if (data.apiHealth?.status) {
-        setApiStatus(data.apiHealth.status);
       }
 
       const launchedStation: QuickStationSummary = {
@@ -461,56 +481,73 @@ export function StationQuickLauncher({
                 </button>
               </div>
 
-              {/* Suggestions Dropdown */}
-              {dropdownOpen && suggestions.length > 0 && (
-                <div className="mt-2 rounded-xl bg-[#0A192F] border border-sky-400/25 shadow-xl overflow-hidden divide-y divide-white/10 max-h-72 overflow-y-auto">
-                  {suggestions.map((item, idx) => {
-                    const isHighlighted = idx === activeIdx;
-                    return (
-                      <button
-                        key={item.code}
-                        type="button"
-                        onMouseEnter={() => setActiveIdx(idx)}
-                        onClick={() => void launchStation(item)}
-                        className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer ${
-                          isHighlighted ? "bg-sky-500/20" : "hover:bg-white/5"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 shrink-0">
-                              {item.code}
-                            </span>
-                            <span className="font-semibold text-sm text-white truncate">
-                              {item.name}
-                            </span>
+              {/* Suggestions Dropdown / Empty Feedback */}
+              {dropdownOpen &&
+                (suggestions.length > 0 ? (
+                  <div className="mt-2 rounded-xl bg-[#0A192F] border border-sky-400/25 shadow-xl overflow-hidden divide-y divide-white/10 max-h-72 overflow-y-auto">
+                    {suggestions.map((item, idx) => {
+                      const isHighlighted = idx === activeIdx;
+                      return (
+                        <button
+                          key={item.code}
+                          type="button"
+                          onMouseEnter={() => setActiveIdx(idx)}
+                          onClick={() => void launchStation(item)}
+                          className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer ${
+                            isHighlighted ? "bg-sky-500/20" : "hover:bg-white/5"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 shrink-0">
+                                {item.code}
+                              </span>
+                              <span className="font-semibold text-sm text-white truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            {(item.divisionName || item.division || item.railway) && (
+                              <p className="text-xs text-slate-400 mt-0.5 truncate">
+                                {[item.divisionName || item.division, item.railway]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
                           </div>
-                          {(item.divisionName || item.division || item.railway) && (
-                            <p className="text-xs text-slate-400 mt-0.5 truncate">
-                              {[item.divisionName || item.division, item.railway]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {item.configured ? (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                              Saved
-                            </span>
-                          ) : item.cached ? (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30">
-                              Cached
-                            </span>
-                          ) : null}
-                          <ExternalLink className="h-4 w-4 text-slate-400" />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {item.configured ? (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                Saved
+                              </span>
+                            ) : item.cached ? (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30">
+                                Cached
+                              </span>
+                            ) : null}
+                            <ExternalLink className="h-4 w-4 text-slate-400" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  query.trim().length >= 2 &&
+                  !searching && (
+                    <div className="mt-2 rounded-xl bg-[#0A192F] border border-white/10 px-4 py-3 text-xs text-slate-400">
+                      No matching station suggestions for &ldquo;{query.trim()}&rdquo;. You can enter a station code (e.g. BSP) and press Enter.
+                    </div>
+                  )
+                ))}
             </div>
+
+            {apiStatus === "ERROR" && apiError && (
+              <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                <span>
+                  RailKit API Warning: <strong>{apiError}</strong>. Station search still suggests built-in/cached stations, but live train schedules require an active RAILKIT_API_KEY in <code>station-deploy/.env</code>.
+                </span>
+              </div>
+            )}
 
             {error && (
               <div className="rounded-xl bg-red-500/15 border border-red-400/30 px-4 py-3 text-sm text-red-200 flex items-start gap-2.5">

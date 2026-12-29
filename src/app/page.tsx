@@ -18,11 +18,13 @@ export default function HomePage() {
     enabled: boolean;
     stations: QuickStationSummary[];
     apiStatus: string | null;
+    apiError: string | null;
   }>({
     checked: false,
     enabled: false,
     stations: [],
     apiStatus: null,
+    apiError: null,
   });
 
   React.useEffect(() => {
@@ -35,7 +37,7 @@ export default function HomePage() {
         const data = (await res.json().catch(() => ({}))) as {
           quickLaunchEnabled?: boolean;
           stations?: QuickStationSummary[];
-          apiHealth?: { status?: string };
+          apiHealth?: { status?: string; lastError?: string | null };
         };
         if (active && res.ok && data.quickLaunchEnabled) {
           setQuickLaunch({
@@ -43,6 +45,10 @@ export default function HomePage() {
             enabled: true,
             stations: Array.isArray(data.stations) ? data.stations : [],
             apiStatus: data.apiHealth?.status ?? null,
+            apiError:
+              data.apiHealth?.status === "ERROR"
+                ? data.apiHealth.lastError ?? "RailKit API error"
+                : null,
           });
           return;
         }
@@ -55,6 +61,7 @@ export default function HomePage() {
           enabled: false,
           stations: [],
           apiStatus: null,
+          apiError: null,
         });
       }
     };
@@ -79,6 +86,7 @@ export default function HomePage() {
       <StationQuickLauncher
         initialStations={quickLaunch.stations}
         initialApiStatus={quickLaunch.apiStatus}
+        initialApiError={quickLaunch.apiError}
       />
     );
   }
