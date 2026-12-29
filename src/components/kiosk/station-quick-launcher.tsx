@@ -1,16 +1,13 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   Check,
   Copy,
   ExternalLink,
   Loader2,
-  MapPin,
   Search,
-  TrainFront,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api-client";
 import { copyText } from "@/lib/clipboard";
@@ -67,8 +64,6 @@ export function StationQuickLauncher({
   const [searching, setSearching] = React.useState(false);
   const [launching, setLaunching] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [savedStations, setSavedStations] =
-    React.useState<QuickStationSummary[]>(initialStations);
   const [apiStatus, setApiStatus] = React.useState<string | null>(
     initialApiStatus ?? null
   );
@@ -275,12 +270,6 @@ export function StationQuickLauncher({
         displayPath: data.displayPath,
       };
 
-      setSavedStations((prev) => {
-        const filtered = prev.filter(
-          (s) => s.stationCode !== launchedStation.stationCode
-        );
-        return [launchedStation, ...filtered];
-      });
       setCachedPool((prev) => {
         const asSuggestion: QuickSuggestion = {
           code: launchedStation.stationCode,
@@ -368,48 +357,6 @@ export function StationQuickLauncher({
 
   return (
     <div className="min-h-screen bg-[#081625] text-slate-100 flex flex-col">
-      {/* Compact Header */}
-      <header className="border-b border-white/10 bg-[#0A192F]/90 px-4 sm:px-8 py-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
-            <TrainFront className="h-5 w-5 text-sky-300" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold tracking-wide text-white truncate">
-              COACHGUIDE STATION LAUNCHER
-            </h1>
-            <p className="text-xs text-slate-400 truncate">
-              Enter station name or code to open live coach guidance display
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          {apiStatus && (
-            <span
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                apiStatus === "CONNECTED"
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
-                  : "bg-amber-500/10 text-amber-300 border-amber-500/30"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  apiStatus === "CONNECTED" ? "bg-emerald-400" : "bg-amber-400"
-                }`}
-              />
-              {apiStatus === "CONNECTED" ? "Live API Connected" : apiStatus}
-            </span>
-          )}
-          <Link
-            href="/login"
-            className="text-xs font-medium text-slate-300 hover:text-white border border-white/15 hover:border-white/30 rounded-lg px-3 py-1.5 transition"
-          >
-            Admin Login
-          </Link>
-        </div>
-      </header>
-
       {/* Main Centered Search Box */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-10">
         <div className="w-full max-w-xl space-y-6">
@@ -604,44 +551,6 @@ export function StationQuickLauncher({
               </div>
             )}
           </div>
-
-          {/* Saved Station Quick Links */}
-          {savedStations.length > 0 && (
-            <div className="rounded-2xl bg-[#0F233D]/70 border border-white/10 p-5 space-y-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Configured Station Displays on This System
-              </h2>
-              <div className="grid gap-2">
-                {savedStations.map((stn) => (
-                  <a
-                    key={stn.stationCode}
-                    href={appendKioskParam(stn.displayPath)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-xl bg-[#081625]/80 hover:bg-[#081625] border border-white/10 hover:border-sky-400/40 px-4 py-3 flex items-center justify-between gap-3 transition"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <MapPin className="h-4 w-4 text-sky-400 shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">
-                          {stn.stationName} ({stn.stationCode})
-                        </div>
-                        {(stn.division || stn.zoneCode) && (
-                          <div className="text-xs text-slate-400 truncate">
-                            {[stn.division, stn.zoneCode].filter(Boolean).join(" · ")}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 shrink-0">
-                      <span>Launch Tab</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </span>
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </main>
     </div>
