@@ -804,6 +804,7 @@ export function DisplayBoard({
   );
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [notFoundError, setNotFoundError] = useState<string | null>(initialError);
+  const [showKioskHint, setShowKioskHint] = useState(false);
   const [stepState, setStepState] = useState<{ key: string; fallbackIdx: number }>({
     key: "LIST:0:EN",
     fallbackIdx: 0,
@@ -863,9 +864,18 @@ export function DisplayBoard({
 
   useEffect(() => {
     let cleanupListeners = () => { };
+    let hintTimer: ReturnType<typeof setTimeout> | null = null;
+    const wantsKioskHint =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("kiosk") === "1";
 
     const attachGestureFallback = () => {
+      if (wantsKioskHint) {
+        setShowKioskHint(true);
+        hintTimer = setTimeout(() => setShowKioskHint(false), 6000);
+      }
       const onFirstInteraction = () => {
+        setShowKioskHint(false);
         void enterFullscreen();
         window.removeEventListener("pointerdown", onFirstInteraction, true);
         window.removeEventListener("keydown", onFirstInteraction, true);
@@ -878,6 +888,13 @@ export function DisplayBoard({
       };
     };
 
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        setShowKioskHint(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+
     void enterFullscreen().then((entered) => {
       if (!entered && !document.fullscreenElement) {
         attachGestureFallback();
@@ -886,6 +903,7 @@ export function DisplayBoard({
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "f" || e.key === "F") {
+        setShowKioskHint(false);
         void toggleFullscreen();
       } else if (e.key === "l" || e.key === "L") {
         setStepState((prev) => {
@@ -900,7 +918,9 @@ export function DisplayBoard({
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      if (hintTimer) clearTimeout(hintTimer);
       cleanupListeners();
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("keydown", onKey);
     };
   }, [enterFullscreen, toggleFullscreen]);
@@ -1583,6 +1603,18 @@ export function DisplayBoard({
                 : "Please proceed to your designated boarding zone."}
           </p>
         </footer>
+      )}
+
+      {showKioskHint && (
+        <div
+          onClick={() => {
+            setShowKioskHint(false);
+            void enterFullscreen();
+          }}
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#0A192F]/95 border border-sky-400/40 text-sky-200 px-5 py-2 text-sm font-semibold shadow-lg cursor-pointer"
+        >
+          Click anywhere or press F for Kiosk Fullscreen
+        </div>
       )}
     </div>
   );
